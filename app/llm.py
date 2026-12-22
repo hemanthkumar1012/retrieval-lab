@@ -56,7 +56,12 @@ class LLMError(Exception):
 
 
 def build_messages(question: str, hits: list[Hit], web: list[dict] | None = None) -> list[dict]:
-    passages = [f"({_label(h)}) {h.text}" if _label(h) else h.text for h in hits]
+    passages, given = [], set()
+    for h in hits:
+        # two small chunks can share a parent: show it once, but keep the numbering of the sources
+        text = h.text if h.parent in given else h.context
+        given.add(h.parent or h.text)
+        passages.append(f"({_label(h)}) {text}" if _label(h) else text)
     passages += [f"WEB ({w['title']}): {w['text']}" for w in web or []]
     ctx = "\n\n".join(f"[{i}] {p}" for i, p in enumerate(passages, start=1))
     return [

@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     auth_enabled: bool = False
     max_tenant_docs: int = 1000
 
+    # Checks each sentence of an answer against the passages it cites (app/verify.py) and marks the ones
+    # that fail. The answer is then sent in one piece, after the model has finished.
+    verify_claims: bool = False
+    # When nothing relevant is found, ask the model once to reword the question and search again before
+    # refusing (app/rewrite.py). Costs one short model call per would-be refusal.
+    query_rewrite_enabled: bool = False
+
     # visitor uploads: private to a random workspace id and deleted after the TTL
     uploads_enabled: bool = True
     max_upload_mb: float = 4.0  # Vercel rejects request bodies above 4.5 MB

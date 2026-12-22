@@ -12,6 +12,12 @@ class Hit:
     page: int | None = None
     section: str | None = None
     similarity: float | None = None  # cosine, for passages the vector search found
+    parent: str | None = None  # the larger passage this one was cut from (parent_child chunking)
+
+    @property
+    def context(self) -> str:
+        """What the model gets to read."""
+        return self.parent or self.text
 
 
 def rrf(lists: dict[str, list[Hit]], k: int = 60, weights: dict[str, float] | None = None) -> list[Hit]:

@@ -28,6 +28,8 @@ from .ingest import VersionConflict, ingest
 from .llm import NOT_FOUND, LLMError, build_messages, has_evidence, is_refusal, stream_completion
 from .parsing import ParseError
 from .retrieval import DEFAULT_COLLECTION, MODES, retrieve
+from .rewrite import reword
+from .verify import annotate, check
 from .web import web_search
 
 log = logging.getLogger("uvicorn.error")
@@ -359,16 +361,23 @@ async def ask(req: QueryRequest, who: Access = Depends(reader)):
             hits, timings, decision = found
         else:
             hits, timings, decision = await retrieval_job
+        def enough() -> bool:
+            return decision.evidence == "passed" if decision else has_evidence(hits, req.mode)
+
+        reworded = False
+        if not web_hits and not enough() and (other := await reword(req.query)):
+            again = req.model_copy(update={"query": other})
+            hits, timings, decision = await run_in_threadpool(_search, again, who)
+            reworded = True
         sources = [_hit_json(h) for h in hits]
         for w in web_hits:
             sources.append({"chunk_id": None, "doc_id": w["title"], "score": 0.0, "ranks": {},
                             "text": w["text"], "web": True, "url": w["url"], "title": w["title"]})
         yield _sse("meta", {"cache": "miss", "sources": sources, "web_error": web_error,
                             "timings_ms": {k: round(v, 1) for k, v in timings.items()},
-                            **_route_json(decision)})
+                            **_route_json(decision), **({"reworded": True} if reworded else {})})
 
-        evidence = decision.evidence == "passed" if decision else has_evidence(hits, req.mode)
-        if not web_hits and not evidence:
+        if not web_hits and not enough():
             unchecked = decision is not None and decision.evidence == "unchecked"
             yield _sse("token", NOT_FOUND)
             yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -383,7 +392,8 @@ async def ask(req: QueryRequest, who: Access = Depends(reader)):
                 if first is None:
                     first = (time.perf_counter() - t0) * 1000
                 parts.append(delta)
-                yield _sse("token", delta)
+                if not settings.verify_claims:
+                    yield _sse("token", delta)
         except LLMError as e:
             yield _sse("error", {"message": str(e)})
             return
@@ -402,6 +412,16 @@ async def ask(req: QueryRequest, who: Access = Depends(reader)):
             yield _sse("error", {"message": "The language model returned an empty answer."})
             return
         refused = is_refusal(answer)
+        checked = {}
+        if settings.verify_claims:
+            failed = []
+            if not refused:
+                claims = check(answer, [h.context for h in hits] + [w["text"] for w in web_hits])
+                failed = [{"sentence": i, "problem": c.problem} for i, c in enumerate(claims) if c.problem]
+                answer = annotate(answer, claims)
+                checked = {"claims": {"checked": len(claims), "unsupported": failed}}
+            yield _sse("token", answer)
+            use_cache = use_cache and not failed  # do not repeat an answer that failed a check
         if use_cache and not refused and settings.llm_api_key:
             await run_in_threadpool(
                 cache.store, req.query, qvec, req.strategy, cache_mode,
@@ -409,7 +429,7 @@ async def ask(req: QueryRequest, who: Access = Depends(reader)):
             )
         yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1),
                             "first_token_ms": round(first, 1) if first else None,
-                            "refused": refused, "reason": "model" if refused else None})
+                            "refused": refused, "reason": "model" if refused else None, **checked})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 

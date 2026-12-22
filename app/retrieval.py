@@ -6,15 +6,16 @@ from .config import settings
 from .db import conn
 from .embeddings import embed_query, rerank_scores
 from .fusion import Hit, rrf
+from .index import index_name
 
 DEFAULT_COLLECTION = "scifact"
 
-_COLUMNS = "c.id, c.doc_id, c.text, d.title, c.page, c.section"
+_COLUMNS = "c.id, c.doc_id, c.text, d.title, c.page, c.section, c.parent"
 
 
 def _hit(row) -> Hit:
-    chunk_id, doc_id, text, title, page, section, score = row
-    return Hit(chunk_id, doc_id, text, float(score), title=title, page=page, section=section)
+    chunk_id, doc_id, text, title, page, section, parent, score = row
+    return Hit(chunk_id, doc_id, text, float(score), title=title, page=page, section=section, parent=parent)
 
 
 def _visible(column: str, collection: str, groups) -> tuple[str, dict]:
@@ -195,6 +196,7 @@ def retrieve(
     does), to skip embedding it a second time."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
+    strategy = index_name(strategy)
 
     t: dict[str, float] = {}
     t0 = time.perf_counter()

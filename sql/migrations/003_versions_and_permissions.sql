@@ -10,6 +10,7 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 1;
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS allowed_groups TEXT[];
 ALTER TABLE chunks ADD COLUMN IF NOT EXISTS chunk_key TEXT;
 ALTER TABLE chunks ADD COLUMN IF NOT EXISTS index_version TEXT;
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS parent TEXT;
 
 -- ---- versions, permissions and revisions (migration 003)
 CREATE TABLE IF NOT EXISTS corpus_revisions (

@@ -51,7 +51,7 @@ def database(request):
             c.execute("""DROP TABLE corpus_revisions, api_keys;
                          DROP FUNCTION bump_corpus_revision() CASCADE;
                          ALTER TABLE documents DROP content_hash, DROP version, DROP allowed_groups;
-                         ALTER TABLE chunks DROP chunk_key, DROP index_version""")
+                         ALTER TABLE chunks DROP chunk_key, DROP index_version, DROP parent""")
             for _ in range(2):
                 c.execute((ROOT / "sql/migrations/003_versions_and_permissions.sql").read_text())
     old = db.pool
@@ -79,7 +79,8 @@ def app(database, monkeypatch):
         return np.array([vector(t) for t in texts])
 
     monkeypatch.setattr(ingest, "embed_docs", embed_docs)
-    monkeypatch.setattr(ingest, "chunk", lambda text, strategy: [p for p in text.split("\n\n") if p])
+    monkeypatch.setattr(ingest, "chunk_with_parents",
+                        lambda text, strategy: [(p, None) for p in text.split("\n\n") if p])
     for module in (main, retrieval, adaptive):
         monkeypatch.setattr(module, "embed_query", vector)
     for module in (retrieval, adaptive):
@@ -243,6 +244,38 @@ def test_cached_answers_follow_the_settings(app, monkeypatch):
     ask(app, "what is the limit", doc["workspace"])
     monkeypatch.setattr(settings, "llm_model", "another-model")
     assert ask(app, "what is the limit", doc["workspace"])[0] == "miss"
+
+
+def test_a_second_embedding_model_has_its_own_index(app, monkeypatch):
+    from app import embeddings, index
+
+    doc = upload(app, "alpha one\n\nbeta two")
+    ws = doc["workspace"]
+    # the new "model" turns every vector around, so mixing the two would find the wrong chunk
+    monkeypatch.setattr(embeddings, "embed_docs", lambda ts: np.array([np.roll(vector(t), 7) for t in ts]))
+    old = settings.embed_model
+    assert index.build("new-model", settings.default_strategy) == 2
+    assert index.build("new-model", settings.default_strategy) == 0  # finished, nothing to do
+    assert settings.embed_model == old  # building does not switch
+
+    monkeypatch.setattr(settings, "embed_model", "new-model")
+    monkeypatch.setattr(retrieval, "embed_query", lambda q: np.roll(vector(q), 7))
+    assert search(app, "beta", ws, mode="dense") == ["beta two", "alpha one"]
+    with pytest.raises(ValueError):
+        index.drop("new-model")  # in use
+
+    # switching back needs nothing but the setting
+    monkeypatch.setattr(settings, "embed_model", old)
+    monkeypatch.setattr(retrieval, "embed_query", vector)
+    assert search(app, "beta", ws, mode="dense") == ["beta two", "alpha one"]
+
+    # a replaced document leaves no old text behind in the other index
+    documents.replace_document(ws, doc["id"], "a.txt", b"gamma three")
+    monkeypatch.setattr(settings, "embed_model", "new-model")
+    assert search(app, "beta", ws) == []
+    monkeypatch.setattr(settings, "embed_model", old)
+    index.build("new-model", settings.default_strategy)
+    assert index.drop("new-model") == 1
 
 
 # ---- tenants and permissions

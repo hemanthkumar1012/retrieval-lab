@@ -100,6 +100,41 @@ def recursive(text: str, size: int = 256, overlap: int = 32) -> list[str]:
     return chunks
 
 
+def semantic(text: str, size: int = 256) -> list[str]:
+    """Starts a new chunk where the topic seems to change: where two neighbouring sentences are less
+    alike than is usual in this text (one standard deviation below its mean), or when it is full."""
+    sents = [p for s in sentences(text) for p in (fixed(s, size) if n_tokens(s) > size else [s])]
+    if len(sents) < 3:
+        return recursive(text, size, 0)
+    import numpy as np
+
+    from .embeddings import embed_docs
+
+    v = np.asarray(embed_docs(sents))
+    alike = (v[:-1] * v[1:]).sum(axis=1)
+    cut = alike.mean() - alike.std()
+    chunks, cur, cur_len = [], [sents[0]], n_tokens(sents[0])
+    for s, similarity in zip(sents[1:], alike, strict=True):
+        n = n_tokens(s)
+        if cur_len + n > size or (similarity < cut and cur_len >= 48):  # no tiny fragments
+            chunks.append(" ".join(cur))
+            cur, cur_len = [], 0
+        cur.append(s)
+        cur_len += n
+    chunks.append(" ".join(cur))
+    return chunks
+
+
+# searched in small pieces, read in large ones: (parent tokens, child tokens, child overlap)
+PARENT_CHILD = (512, 128, 16)
+
+
+def _children(text: str) -> list[tuple[str, str]]:
+    parent_size, child_size, overlap = PARENT_CHILD
+    return [(child, parent) for parent in recursive(text, parent_size, 0)
+            for child in recursive(parent, child_size, overlap)]
+
+
 STRATEGIES: dict[str, Callable[[str], list[str]]] = {
     "fixed_128": lambda t: fixed(t, 128, 0),
     "fixed_256": lambda t: fixed(t, 256, 32),
@@ -107,6 +142,8 @@ STRATEGIES: dict[str, Callable[[str], list[str]]] = {
     "sentence_256": lambda t: sentence_window(t, 256, 1),
     "recursive_256": lambda t: recursive(t, 256, 32),
     "recursive_512": lambda t: recursive(t, 512, 64),
+    "semantic_256": lambda t: semantic(t, 256),
+    "parent_child": lambda t: [child for child, _ in _children(t)],
 }
 
 
@@ -118,3 +155,10 @@ def chunk(text: str, strategy: str) -> list[str]:
             f"unknown strategy {strategy!r}, pick one of {sorted(STRATEGIES)}"
         ) from None
     return [c for c in fn(text) if c.strip()]
+
+
+def chunk_with_parents(text: str, strategy: str) -> list[tuple[str, str | None]]:
+    """(chunk, the larger passage it belongs to). The second is None for every other strategy."""
+    if strategy == "parent_child":
+        return [(c, p) for c, p in _children(text) if c.strip()]
+    return [(c, None) for c in chunk(text, strategy)]

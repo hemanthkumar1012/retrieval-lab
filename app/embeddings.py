@@ -56,9 +56,13 @@ class _OnnxModel:
         return self.session.run(None, feeds)[0]
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)
+def _load_embedder(name: str) -> _OnnxModel:
+    return _OnnxModel(_models_dir() / name)
+
+
 def _embedder() -> _OnnxModel:
-    return _OnnxModel(_models_dir() / "bge-small-en-v1.5")
+    return _load_embedder(settings.embed_model)
 
 
 @lru_cache(maxsize=1)
@@ -74,6 +78,9 @@ def _embed(texts: list[str], batch_size: int) -> np.ndarray:
     for start in range(0, len(order), batch_size):
         idx = order[start:start + batch_size]
         cls = model([texts[i] for i in idx])[:, 0, :]  # CLS pooling
+        if cls.shape[1] != settings.embed_dim:
+            raise ValueError(f"{settings.embed_model} makes {cls.shape[1]}-dimension vectors, the index "
+                             f"holds {settings.embed_dim}")
         out[idx] = cls / np.linalg.norm(cls, axis=1, keepdims=True)
     return out
 

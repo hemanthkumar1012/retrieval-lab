@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS chunks (
     page       INT,                     -- where the chunk came from, for citations
     section    TEXT,
     chunk_key     TEXT,                 -- same text in the same place keeps its key and its row
-    index_version TEXT                  -- embedding model, text preparation and chunker
+    index_version TEXT,                 -- embedding model, text preparation and chunker
+    parent        TEXT                  -- the larger passage around a small chunk (parent_child)
 );
 
 CREATE INDEX IF NOT EXISTS chunks_tsv_idx ON chunks USING GIN (tsv);

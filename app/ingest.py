@@ -5,10 +5,11 @@ import sys
 from typing import Iterable
 
 from . import cache
-from .chunking import chunk
+from .chunking import chunk_with_parents
 from .config import settings
 from .db import close_pool, conn, open_pool
 from .embeddings import embed_docs
+from .index import index_name
 from .parsing import Parsed, ParseError
 
 PREPARATION = "v1"  # raise it when the text given to the embedder is prepared differently
@@ -33,17 +34,18 @@ def ingest(docs: Iterable[dict], strategy: str, batch_docs: int = 64) -> int:
 
 
 def _flush(batch: list[dict], strategy: str) -> int:
-    rows = []  # (doc_id, idx, text)
+    rows = []  # (doc_id, idx, text, parent)
     for d in batch:
         body = d["text"]
         if d.get("title"):
             body = f"{d['title']}. {body}"
-        for i, c in enumerate(chunk(body, strategy)):
-            rows.append((d["id"], i, c))
+        for i, (c, parent) in enumerate(chunk_with_parents(body, strategy)):
+            rows.append((d["id"], i, c, parent))
     if not rows:
         return 0
 
     vecs = embed_docs([r[2] for r in rows])
+    strategy = index_name(strategy)
 
     with conn() as c:
         with c.cursor() as cur:
@@ -57,11 +59,11 @@ def _flush(batch: list[dict], strategy: str) -> int:
                 "DELETE FROM chunks WHERE strategy = %s AND doc_id = ANY(%s)", (strategy, ids)
             )
             cur.executemany(
-                """INSERT INTO chunks (doc_id, strategy, idx, text, embedding)
-                   VALUES (%s, %s, %s, %s, %s)""",
+                """INSERT INTO chunks (doc_id, strategy, idx, text, parent, embedding)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
                 [
-                    (doc_id, strategy, idx, text, vec)
-                    for (doc_id, idx, text), vec in zip(rows, vecs, strict=True)
+                    (doc_id, strategy, idx, text, parent, vec)
+                    for (doc_id, idx, text, parent), vec in zip(rows, vecs, strict=True)
                 ],
             )
         c.commit()
@@ -82,8 +84,8 @@ def _keys(rows) -> list[str]:
     """A stable name for each chunk, from its text and place. The same text twice gets a counter."""
     seen: dict[str, int] = {}
     out = []
-    for _, text, page, section in rows:
-        h = hashlib.sha256(f"{page}\x1f{section}\x1f{text}".encode()).hexdigest()[:32]
+    for _, text, page, section, parent in rows:
+        h = hashlib.sha256(f"{page}\x1f{section}\x1f{text}\x1f{parent or ''}".encode()).hexdigest()[:32]
         seen[h] = seen.get(h, 0) + 1
         out.append(f"{h}-{seen[h]}")
     return out
@@ -112,14 +114,15 @@ def ingest_sections(
     twice changes nothing. Two jobs for one document queue up on a lock, and `expected_version` makes
     the second one fail instead of undoing the first. Permissions of an existing document are kept.
     """
-    rows = []  # (idx, text, page, section)
+    rows = []  # (idx, text, page, section, parent)
     for sec in parsed.sections:
-        for piece in chunk(sec.text, strategy):
-            text = f"{sec.heading}\n{piece}" if sec.heading else piece
-            rows.append((len(rows), text, sec.page, sec.heading))
+        head = f"{sec.heading}\n" if sec.heading else ""
+        for piece, parent in chunk_with_parents(sec.text, strategy):
+            rows.append((len(rows), head + piece, sec.page, sec.heading, parent and head + parent))
     if max_chunks and len(rows) > max_chunks:
         raise ParseError(f"This document is too long ({len(rows)} passages, the limit is {max_chunks}).")
     keys, version = _keys(rows), index_version(strategy)
+    strategy = index_name(strategy)
     content_hash = hashlib.sha256("\n".join([version, parsed.title, *keys]).encode()).hexdigest()
 
     # embeddings are reused only from this same document
@@ -154,6 +157,11 @@ def ingest_sections(
             """DELETE FROM chunks WHERE doc_id = %s AND strategy = %s
                AND (chunk_key IS NULL OR index_version IS DISTINCT FROM %s OR NOT chunk_key = ANY(%s))""",
             (doc_id, strategy, version, keys))
+        # other models' copies of the same chunks would keep the old text. Missing is better than wrong,
+        # and `python -m app.index build` adds them again.
+        cur.execute(
+            """DELETE FROM chunks WHERE doc_id = %s AND strategy <> %s
+               AND split_part(strategy, '@', 1) = split_part(%s, '@', 1)""", (doc_id, strategy, strategy))
         cur.execute("SELECT chunk_key FROM chunks WHERE doc_id = %s AND strategy = %s", (doc_id, strategy))
         kept = {r[0] for r in cur.fetchall()}
         missing = [i for i, key in enumerate(keys) if key not in kept]
@@ -165,9 +173,9 @@ def ingest_sections(
             "UPDATE chunks SET idx = %s WHERE doc_id = %s AND strategy = %s AND chunk_key = %s AND idx <> %s",
             [(i, doc_id, strategy, key, i) for i, key in enumerate(keys) if key in kept])
         cur.executemany(
-            """INSERT INTO chunks (doc_id, strategy, idx, text, page, section, collection, embedding,
+            """INSERT INTO chunks (doc_id, strategy, idx, text, page, section, parent, collection, embedding,
                                    chunk_key, index_version)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             [(doc_id, strategy, *rows[i], collection, vecs[keys[i]], keys[i], version) for i in missing])
     return len(rows)
 

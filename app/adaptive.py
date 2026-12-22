@@ -30,6 +30,7 @@ from .db import conn
 from .embeddings import embed_query, rerank_scores
 from .evidence import is_relevant
 from .fusion import Hit, rrf
+from .index import index_name
 from .retrieval import DEFAULT_COLLECTION, dense_search_vec, lexical_search
 
 log = logging.getLogger("uvicorn.error")
@@ -195,6 +196,7 @@ def order_and_check(query: str, route: str, reason: str, ordered: list[Hit], poo
 def adaptive_retrieve(query: str, strategy: str, k: int = 5, candidates: int = 50, qvec=None,
                       collection: str = DEFAULT_COLLECTION, groups=None) -> Result:
     t0 = time.perf_counter()
+    strategy = index_name(strategy)
     dense, lexical, terms, matched, t = search_both(query, strategy, candidates, qvec, collection, groups)
 
     s = time.perf_counter()

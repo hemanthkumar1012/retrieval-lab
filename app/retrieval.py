@@ -1,5 +1,6 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 from .config import settings
 from .db import conn
@@ -14,6 +15,11 @@ _COLUMNS = "c.id, c.doc_id, c.text, d.title, c.page, c.section"
 def _hit(row) -> Hit:
     chunk_id, doc_id, text, title, page, section, score = row
     return Hit(chunk_id, doc_id, text, float(score), title=title, page=page, section=section)
+
+
+def _with_similarity(rows) -> list[Hit]:
+    # kept apart from `score`, which fusion and reranking overwrite
+    return [replace(h, similarity=h.score) for h in map(_hit, rows)]
 
 
 def dense_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
@@ -57,7 +63,7 @@ def dense_search_vec(qv, strategy: str, k: int, collection: str = DEFAULT_COLLEC
                    ORDER BY best.dist""",
                 (qv, collection, strategy, k),
             ).fetchall()
-            return [_hit(r) for r in rows]
+            return _with_similarity(rows)
 
         c.execute(
             "SELECT set_config('hnsw.iterative_scan', 'strict_order', true),"
@@ -74,7 +80,7 @@ def dense_search_vec(qv, strategy: str, k: int, collection: str = DEFAULT_COLLEC
                ORDER BY best.dist""",
             (qv, collection, strategy, qv, k),
         ).fetchall()
-    return [_hit(r) for r in rows]
+    return _with_similarity(rows)
 
 
 def bm25_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 from .config import settings
 from .db import conn
 from .embeddings import embed_query, rerank_scores
+from .evidence import is_relevant
 from .fusion import Hit, rrf
 from .retrieval import DEFAULT_COLLECTION, dense_search_vec, lexical_search
 
@@ -186,8 +187,9 @@ def order_and_check(query: str, route: str, reason: str, ordered: list[Hit], poo
     complete = len(read) == len(pool)
     if not complete:
         fallback = "budget"
-    evidence = "passed" if scored[0].score >= threshold else "failed" if complete else "unchecked"
-    return (scored + pool[len(read):])[:k], Decision("rerank", reason, evidence, fallback, len(read))
+    hits = (scored + pool[len(read):])[:k]
+    evidence = "passed" if is_relevant(scored[:k]) else "failed" if complete else "unchecked"
+    return hits, Decision("rerank", reason, evidence, fallback, len(read))
 
 
 def adaptive_retrieve(query: str, strategy: str, k: int = 5, candidates: int = 50, qvec=None,
@@ -223,6 +225,6 @@ def cache_mode() -> str:
     """The mode part of the cache scope. A changed rule or threshold gets a new scope, so answers
     built under the old settings are not served. They expire with the cache TTL."""
     parts = {name: value for name, value in settings.model_dump().items() if name.startswith("adaptive_")}
-    parts["gate"] = settings.min_rerank_score
+    parts["gate"] = [settings.min_rerank_score, settings.min_dense_score]
     parts["lexical"] = [settings.lexical_ranker, settings.lexical_weight]
     return f"{MODE}-{hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:8]}"

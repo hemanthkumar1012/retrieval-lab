@@ -108,12 +108,27 @@ A stand-in replaced the language model. Postgres and Redis caches were both used
 - Under load the budget can cut a rerank short, so results can differ between two identical requests.
 - The budget is a prediction made before scoring starts. A single slow ONNX call can overrun it.
 - Identifier routing was tested on only a handful of questions.
-- **Existing gate, not changed:** on 20 new, informally worded handbook questions the gate at -8 wrongly
+- **Existing gate, fixed afterwards (see below):** on 20 new, informally worded handbook questions the gate at -8 wrongly
   refused 5, in `hybrid_rerank` as well. The published "0 of 32" came from more formal questions. On SQuAD
   the gate stops almost no unanswerable question, because those are written to sound on topic. This belongs
   in phase 3.
 - An answer still being written while its document is deleted can be cached afterwards. This was so before,
   and belongs in phase 2.
+
+### Follow-up: wrong refusals
+
+The gate refused when the cross-encoder scored below -8. Now it refuses only if, in addition, no passage
+reaches 0.50 cosine similarity. A threshold of 0.55 was chosen on the 76 earlier questions, checked on 45 new
+ones, then loosened to 0.50 because a wrong refusal is worse than an extra model call, and checked once more
+on 28 questions written after that decision.
+
+| questions | wrongly refused, before | after | unanswerable stopped, before | after |
+|---|---|---|---|---|
+| first new set (0.55 was tested here, 0.50 chosen after seeing it) | 14 of 30 | 0 of 30 | 10 of 15 | 4 of 15 |
+| **second new set, written afterwards** | 13 of 20 | **0 of 20** | 8 of 8 | 4 of 8 |
+
+The cost: more unanswerable questions reach the model. How often it declines them was not measured with
+the new rule. To go back, set `MIN_DENSE_SCORE=2`.
 
 ### Rollout and rollback
 

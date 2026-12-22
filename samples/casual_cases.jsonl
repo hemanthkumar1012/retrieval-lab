@@ -1,0 +1,73 @@
+{"kind": "casual", "question": "can i grab a beer on the company card", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "casual", "question": "bike ride to a client, what do i get back", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "casual", "question": "lost the bill for a 200 rupee auto, is that ok", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "casual", "question": "money for food when i am on tour", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "casual", "question": "too late to book, who has to say yes", "doc": "travel-and-expense-policy.pdf", "place": 1}
+{"kind": "casual", "question": "my claim photo came out blurry, which code is that", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "casual", "question": "train sleeper upgrade for a really long night trip", "doc": "travel-and-expense-policy.pdf", "place": 1}
+{"kind": "casual", "question": "claimed on the 25th, when does the cash land", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "casual", "question": "joined in june, how much holiday do i have", "doc": "leave-policy.docx", "place": "Annual leave"}
+{"kind": "casual", "question": "leftover days in december, are they gone", "doc": "leave-policy.docx", "place": "Carrying leave over"}
+{"kind": "casual", "question": "been in bed four days, need any paper?", "doc": "leave-policy.docx", "place": "Sick leave"}
+{"kind": "casual", "question": "wife is having a baby, how long can i stay home", "doc": "leave-policy.docx", "place": "Parental leave"}
+{"kind": "casual", "question": "had to work on diwali, do i get something for it", "doc": "leave-policy.docx", "place": "Public holidays"}
+{"kind": "casual", "question": "planning two weeks off, how soon do i tell you", "doc": "leave-policy.docx", "place": "Annual leave"}
+{"kind": "casual", "question": "is my computer going to be swapped for a new one", "doc": "it-and-security-guide.html", "place": "Laptops"}
+{"kind": "casual", "question": "someone took my bag with the work machine in it", "doc": "it-and-security-guide.html", "place": "Lost or stolen devices"}
+{"kind": "casual", "question": "can i do my job from my sofa", "doc": "it-and-security-guide.html", "place": "Working remotely"}
+{"kind": "casual", "question": "is chatgpt ok for work stuff", "doc": "it-and-security-guide.html", "place": "AI tools"}
+{"kind": "casual", "question": "do i need the phone app thing to log in", "doc": "it-and-security-guide.html", "place": "Passwords and sign-in"}
+{"kind": "casual", "question": "spending a month working from goa abroad trip limits", "doc": "it-and-security-guide.html", "place": "Working remotely"}
+{"kind": "casual", "question": "guy wants his cash back, bought it last week", "doc": "customer-support-playbook.md", "place": "Refunds"}
+{"kind": "casual", "question": "everything is down for a client, who do i wake up", "doc": "customer-support-playbook.md", "place": "Escalation"}
+{"kind": "casual", "question": "customer ran out of space", "doc": "customer-support-playbook.md", "place": "Sync error codes"}
+{"kind": "casual", "question": "how do users get a copy of their stuff", "doc": "customer-support-playbook.md", "place": "Data export and deletion"}
+{"kind": "casual", "question": "small question from a customer, how long have i got", "doc": "customer-support-playbook.md", "place": "Priority levels"}
+{"kind": "numeric", "question": "If I drive 120 km in my own car, how much can I claim?", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "numeric", "question": "I spent three nights in a Chennai hotel, what is the most I can claim?", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "numeric", "question": "I join on 1 October. How many leave days do I get?", "doc": "leave-policy.docx", "place": "Annual leave"}
+{"kind": "ambiguous", "question": "How long do I have to report it?", "doc": "it-and-security-guide.html", "place": "Lost or stolen devices"}
+{"kind": "ambiguous", "question": "What is the limit?", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "no_answer", "question": "can i bring my dog to work"}
+{"kind": "no_answer", "question": "when is the next office party"}
+{"kind": "no_answer", "question": "what's the wifi password"}
+{"kind": "no_answer", "question": "do we get free lunch"}
+{"kind": "no_answer", "question": "who fixes the coffee machine"}
+{"kind": "no_answer", "question": "is there overtime pay"}
+{"kind": "no_answer", "question": "how do i change my bank details"}
+{"kind": "no_answer", "question": "what does KS-9001 mean"}
+{"kind": "no_answer", "question": "does kaveri sync run on linux"}
+{"kind": "no_answer", "question": "can i sell my old laptop back"}
+{"kind": "no_answer", "question": "where do i park"}
+{"kind": "no_answer", "question": "how tall is mount everest"}
+{"kind": "no_answer", "question": "best biryani in hyderabad"}
+{"kind": "no_answer", "question": "write me a poem about rain"}
+{"kind": "no_answer", "question": "what is the share price"}
+{"kind": "casual_2", "question": "wine with dinner on a work trip, will you pay", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "casual_2", "question": "scooter to the client site, what is the rate", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "casual_2", "question": "i sat on an old bill for 3 months, any hope", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "casual_2", "question": "fancy hotel in delhi, how high can i go", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "casual_2", "question": "can i fly business if i pay half", "doc": "travel-and-expense-policy.pdf", "place": 1}
+{"kind": "casual_2", "question": "same invoice twice, what code comes up", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "casual_2", "question": "flu since monday, must i see a doctor", "doc": "leave-policy.docx", "place": "Sick leave"}
+{"kind": "casual_2", "question": "can i roll my spare holidays forward", "doc": "leave-policy.docx", "place": "Carrying leave over"}
+{"kind": "casual_2", "question": "becoming a dad next month", "doc": "leave-policy.docx", "place": "Parental leave"}
+{"kind": "casual_2", "question": "was on call on republic day", "doc": "leave-policy.docx", "place": "Public holidays"}
+{"kind": "casual_2", "question": "want ten days off in goa, when should i ask", "doc": "leave-policy.docx", "place": "Annual leave"}
+{"kind": "casual_2", "question": "my backpack got robbed with my macbook inside", "doc": "it-and-security-guide.html", "place": "Lost or stolen devices"}
+{"kind": "casual_2", "question": "do you make us change login words every month", "doc": "it-and-security-guide.html", "place": "Passwords and sign-in"}
+{"kind": "casual_2", "question": "which weekdays must i show up", "doc": "it-and-security-guide.html", "place": "Working remotely"}
+{"kind": "casual_2", "question": "can i paste client names into gemini", "doc": "it-and-security-guide.html", "place": "AI tools"}
+{"kind": "casual_2", "question": "this machine is ancient, when do i get another", "doc": "it-and-security-guide.html", "place": "Laptops"}
+{"kind": "casual_2", "question": "buyer regrets it after three weeks, any money back", "doc": "customer-support-playbook.md", "place": "Refunds"}
+{"kind": "casual_2", "question": "sync is stuck, what now", "doc": "customer-support-playbook.md", "place": "Sync error codes"}
+{"kind": "casual_2", "question": "we shut an account, when is the data really gone", "doc": "customer-support-playbook.md", "place": "Data export and deletion"}
+{"kind": "casual_2", "question": "site totally dead for one client, how quick must i answer", "doc": "customer-support-playbook.md", "place": "Priority levels"}
+{"kind": "no_answer_2", "question": "is there a gym in the building"}
+{"kind": "no_answer_2", "question": "who is my buddy at work"}
+{"kind": "no_answer_2", "question": "can i get a standing desk"}
+{"kind": "no_answer_2", "question": "what is the canteen menu today"}
+{"kind": "no_answer_2", "question": "how do i fix a flat tyre"}
+{"kind": "no_answer_2", "question": "tell me a joke"}
+{"kind": "no_answer_2", "question": "when was the company founded"}
+{"kind": "no_answer_2", "question": "what is the capital of peru"}

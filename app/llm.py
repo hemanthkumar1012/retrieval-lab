@@ -4,6 +4,7 @@ from typing import AsyncIterator
 import httpx
 
 from .config import settings
+from .evidence import is_relevant
 from .fusion import Hit
 
 NOT_FOUND = "I could not find this in the documents."
@@ -38,7 +39,7 @@ def has_evidence(hits: list[Hit], mode: str) -> bool:
     if mode in RANK_ONLY_MODES:
         return True
     # adaptive retrieval settles its own evidence (app/adaptive.py), so an unknown mode is a "no"
-    return mode == "hybrid_rerank" and hits[0].score >= settings.min_rerank_score
+    return mode == "hybrid_rerank" and is_relevant(hits)
 
 
 def is_refusal(answer: str) -> bool:

@@ -58,7 +58,7 @@ that a sentence running over a page break is split. The heading is repeated in e
 section, which also helps retrieval.
 
 **Two chances to say no.** Before the model is called, the best passage must score at least
-`MIN_RERANK_SCORE` with the cross-encoder, which reads question and passage together. That stops
+`MIN_RERANK_SCORE` with the cross-encoder or be close in meaning (`MIN_DENSE_SCORE`). That stops
 unrelated questions for free. Questions that sound right but have no answer get past it, so the
 prompt also gives the model an exact sentence to refuse with. Refusals are never cached.
 
@@ -122,5 +122,5 @@ breakdown so regressions can be pinned to a stage.
 - The rate limiter is a fixed window per client IP and fails open if the cache database is down.
 - On a serverless host the first request after idle pays for loading the models.
 - Scanned PDFs have no text layer and are rejected. Multi-column PDFs can come out in the wrong order.
-- The refusal threshold was chosen on 48 hand-written questions, 16 of them unanswerable.
+- The refusal thresholds were chosen on fewer than 150 hand-written questions.
 - Uploads are embedded inside the request, so one document is limited to 250 chunks.

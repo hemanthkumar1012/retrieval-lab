@@ -56,7 +56,8 @@ the API, no build step. It is a few small ES modules (`app/static/*.js`) and han
    `chunk_terms`, so it needs no Postgres extension and runs on Supabase's free plan.
 3. **Fusion**: reciprocal rank fusion over the two candidate lists (k=60, equal weights).
 4. **Rerank**: `ms-marco-MiniLM-L-6-v2` cross-encoder (int8 ONNX) over the fused top 20.
-5. **Refuse or answer**: if the best passage scores below `MIN_RERANK_SCORE`, the app says it could
+5. **Refuse or answer**: if no passage is close in meaning (`MIN_DENSE_SCORE`) and the best one also scores
+   below `MIN_RERANK_SCORE`, the app says it could
    not find the answer and never calls the model. Otherwise the model answers from the passages, with
    an exact sentence to use when they do not help.
 
@@ -158,10 +159,12 @@ one known page or heading, 16 have none.
 | hybrid | 88% | 97% |
 | hybrid + rerank | **97%** | **100%** |
 
-The refusal threshold (-8) wrongly stops none of these 32 questions and none of the 300 SciFact
-queries. It stops 9 of the 16 unanswerable ones before any model call. The other 7 sound like the
-handbook ("What is the hotel limit in Singapore?") and are left to the prompt. The set is small and
-was also used to choose the threshold, so take these as a sanity check, not a score.
+The app refuses before calling the model only when both models find nothing: the cross-encoder scores
+below -8 and no passage reaches 0.50 cosine similarity. The first version used the cross-encoder alone. It
+stopped none of these 32 questions, but they are formally worded. On new questions written the way people
+type ("wine with dinner on a work trip, will you pay") it wrongly refused 27 of 50. The two-signal rule
+refuses none of them. It also lets more unanswerable questions through to the model (15 of the 23 in those
+sets), and there the prompt has to decline. The sets are small and hand-written (`samples/casual_cases.jsonl`).
 
 ### Adaptive retrieval
 
@@ -196,7 +199,7 @@ answers with [Ragas](https://docs.ragas.io). Run by the **evals** workflow with
 | answer relevancy (does it answer the question?) | 0.885 |
 | answerable questions wrongly refused | 0 of 32 |
 | unanswerable questions refused | 16 of 16 |
-| of those, stopped before calling the model | 9 |
+| of those, stopped before calling the model (with the stricter first version of the check) | 9 |
 
 31 of the 32 answers scored 1.0 for faithfulness. The other, on who approves a Rs. 25,000 refund,
 scored 0.67. Read these with care: the set is small and written for this demo, and the same model

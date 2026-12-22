@@ -11,6 +11,7 @@ class Hit:
     title: str | None = None
     page: int | None = None
     section: str | None = None
+    similarity: float | None = None  # cosine, for passages the vector search found
 
 
 def rrf(lists: dict[str, list[Hit]], k: int = 60, weights: dict[str, float] | None = None) -> list[Hit]:
@@ -22,6 +23,8 @@ def rrf(lists: dict[str, list[Hit]], k: int = 60, weights: dict[str, float] | No
         w = weights.get(name, 1.0)
         for rank, h in enumerate(hits, start=1):
             m = merged.setdefault(h.chunk_id, replace(h, score=0.0, ranks={}))
+            if m.similarity is None:
+                m.similarity = h.similarity
             m.score += w / (k + rank)
             m.ranks[name] = rank
     return sorted(merged.values(), key=lambda h: h.score, reverse=True)

@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # (cross-encoder logit). On the sample handbook -8 refuses no answerable question and stops 9 of
     # 16 unanswerable ones before any model call; the prompt handles the rest (bench/handbook_bench.py).
     min_rerank_score: float = -8.0
+    # ...and none of the passages is close in meaning either. The cross-encoder scores slang such as
+    # "is booze covered" near its minimum, the embedder does not. A wrong refusal is
+    # worse than one extra model call, and the model can still decline, so this leans towards yes
+    # (docs/upgrade-progress.md).
+    min_dense_score: float = 0.50
 
     # Adaptive retrieval (app/adaptive.py): an extra mode="adaptive" that skips most reranking.
     # Off by default, and the other modes behave the same either way.

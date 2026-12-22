@@ -1,0 +1,10 @@
+# only for training and export, never needed to run the API
+torch==2.5.1
+transformers==4.46.3
+optimum[exporters]==1.23.3
+datasets==3.1.0
+pyarrow==17.0.0
+onnxruntime==1.20.1
+numpy==1.26.4
+pydantic==2.9.2
+pydantic-settings==2.6.1

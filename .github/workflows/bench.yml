@@ -14,6 +14,9 @@ on:
       lexical_weights:
         description: fusion weights for the keyword list, space separated
         default: "1 0.5 0.25 0.1"
+      beir:
+        description: other BEIR datasets, e.g. "nfcorpus fiqa" (fiqa takes about an hour). Empty means none
+        default: ""
       limit:
         description: only the first N test queries (empty means all 300)
         default: ""
@@ -43,6 +46,18 @@ jobs:
         run: |
           docker compose exec -T api python -m bench.adaptive_bench
           docker compose exec -T api python -m bench.adaptive_bench --scifact ${LIMIT:+--limit "$LIMIT"}
+      - name: 500 questions and claim checks
+        run: |
+          docker compose exec -T api python -m bench.quality_bench
+          docker compose exec -T api python -m bench.claims_bench
+      - name: other BEIR datasets
+        if: inputs.beir != ''
+        env:
+          BEIR: ${{ inputs.beir }}
+        run: |
+          for name in $BEIR; do
+            docker compose exec -T api python -m bench.beir_bench "$name" --hnsw
+          done
       - name: cache threshold benchmark
         run: docker compose exec -T api python -m bench.cache_bench
       - name: publish results
@@ -63,6 +78,11 @@ jobs:
             echo "## Adaptive retrieval"
             echo
             cat results/adaptive_*.md
+            echo
+            echo "## 500 questions, claim checks, other datasets"
+            echo
+            cat results/quality_hybrid_rerank.md results/claims.md
+            cat results/beir_*.md 2>/dev/null || true
             echo
             echo "## Semantic cache thresholds"
             echo

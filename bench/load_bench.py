@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -46,6 +47,8 @@ async def crowd(client, users: int, jobs: list[dict], path: str) -> dict:
     start = time.perf_counter()
     await asyncio.gather(*(person() for _ in range(users)))
     took = time.perf_counter() - start
+    if errors:
+        print("  errors:", Counter(errors))
     return {"users": users, "requests": len(jobs), "errors": len(errors), "p50_ms": percentile(times, 50),
             "p95_ms": percentile(times, 95), "unchecked": len(unchecked), "per_second": len(times) / took}
 
@@ -63,7 +66,8 @@ async def main():
     questions = [json.loads(line)["question"] for n in names
                  for line in (SAMPLES / f"{n}.jsonl").read_text().splitlines()]
     rows = []
-    limits = httpx.Limits(max_connections=max(args.users))
+    # uvicorn closes idle connections after 5 s, so never reuse one that old
+    limits = httpx.Limits(max_connections=max(args.users), keepalive_expiry=2)
     async with httpx.AsyncClient(base_url=args.url, timeout=120, limits=limits) as client:
         for mode in args.modes:
             for users in args.users:

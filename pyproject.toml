@@ -44,3 +44,4 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Form"]
 "scripts/make_samples.py" = ["E501"]  # document text
 "scripts/make_eval_set.py" = ["E501"]
 "bench/*.py" = ["E501"]  # tables and long questions
+"train/train_embedder.py" = ["E501"]

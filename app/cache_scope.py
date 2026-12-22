@@ -1,7 +1,7 @@
 """Which cached answers a request may reuse.
 
-A cached answer is only reused inside the same scope: tenant, chunking strategy and
-retrieval mode. Different tenants never share entries, so one tenant cannot be served
+A cached answer is only reused inside the same scope: tenant, document collection,
+chunking strategy and retrieval mode. Different tenants never share entries, so one tenant cannot be served
 an answer built for another. The demo has no login, so the tenant comes from the request
 (default "public"); in a real deployment it must come from the authenticated user.
 
@@ -23,5 +23,9 @@ def normalise_tenant(tenant: str | None) -> str:
     return tenant
 
 
-def scope_for(strategy: str, mode: str, tenant: str | None = None) -> str:
-    return f"{normalise_tenant(tenant)}|{strategy}|{mode}"
+def scope_for(strategy: str, mode: str, tenant: str | None = None, collection: str = "scifact") -> str:
+    return f"{normalise_tenant(tenant)}|{collection}|{strategy}|{mode}"
+
+
+def collection_of(scope: str) -> str:
+    return scope.split("|")[1]

@@ -11,7 +11,7 @@ QUERY="does vitamin D reduce fracture risk"
 curl -sf "$BASE/health" >/dev/null
 # the page and its scripts are served by the API itself
 curl -sf "$BASE/" | grep -q "retrieval-lab"
-for f in app.js search.js benchmarks.js data.js dom.js styles.css; do curl -sf "$BASE/static/$f" >/dev/null; done
+for f in app.js library.js search.js benchmarks.js data.js dom.js styles.css; do curl -sf "$BASE/static/$f" >/dev/null; done
 
 curl -sf -X POST "$BASE/ingest" -H 'content-type: application/json' -d '{
   "strategy": "'"$STRATEGY"'",
@@ -41,5 +41,18 @@ out=$(curl -sfN -X POST "$BASE/ask" -H 'content-type: application/json' \
 grep -q 'event: meta' <<<"$out"
 grep -q 'event: done' <<<"$out"
 echo "/ask streamed meta and done"
+
+# upload a real PDF, search it with the returned workspace id, then delete it
+up=$(curl -sf -F file=@samples/travel-and-expense-policy.pdf "$BASE/documents")
+ws=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["workspace"])' "$up")
+doc=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["id"])' "$up")
+curl -sf -X POST "$BASE/search" -H 'content-type: application/json' \
+  -d "{\"query\": \"hotel limit in Mumbai\", \"collection\": \"$ws\"}" |
+  python3 -c 'import json, sys; h = json.load(sys.stdin)["hits"][0]; assert h["page"] == 2, h; print("upload cited page", h["page"])'
+out=$(curl -sfN -X POST "$BASE/ask" -H 'content-type: application/json' \
+  -d "{\"query\": \"what is the capital of Australia\", \"collection\": \"$ws\"}")
+grep -q '"refused": true' <<<"$out"
+echo "unanswerable question refused"
+curl -sf -X DELETE -H "X-Workspace: $ws" "$BASE/documents/$doc" >/dev/null
 
 echo "smoke test passed"

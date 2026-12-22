@@ -34,3 +34,7 @@ jobs:
             exit 1
           fi
           cat load.log
+      - name: load the sample handbook
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m app.load_samples 2>/dev/null || { echo '::error::loading the handbook failed'; exit 1; }

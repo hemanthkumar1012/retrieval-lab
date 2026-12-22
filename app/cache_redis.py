@@ -13,7 +13,7 @@ from typing import Optional
 import numpy as np
 import redis
 
-from .cache_scope import scope_for
+from .cache_scope import collection_of, scope_for
 from .config import settings
 
 _r = redis.Redis.from_url(settings.redis_url)
@@ -27,7 +27,8 @@ def _key(scope: str, q: str) -> str:
     return f"semcache:{h}"
 
 
-def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None) -> Optional[dict]:
+def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None,
+           collection: str = "scifact") -> Optional[dict]:
     keys = _r.zrevrange(INDEX_KEY, 0, MAX_ENTRIES - 1)
     if not keys:
         return None
@@ -37,7 +38,7 @@ def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None
         pipe.hmget(k, "vec", "scope")
     rows = pipe.execute()
 
-    scope = scope_for(strategy, mode, tenant).encode()
+    scope = scope_for(strategy, mode, tenant, collection).encode()
     best, best_key = -1.0, None
     for k, (raw, sc) in zip(keys, rows, strict=True):
         if raw is None or sc != scope:
@@ -59,8 +60,8 @@ def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None
 
 
 def store(query: str, qvec: np.ndarray, strategy: str, mode: str, payload: dict,
-          tenant: str | None = None) -> None:
-    scope = scope_for(strategy, mode, tenant)
+          tenant: str | None = None, collection: str = "scifact") -> None:
+    scope = scope_for(strategy, mode, tenant, collection)
     key = _key(scope, query)
     pipe = _r.pipeline()
     pipe.hset(
@@ -83,6 +84,19 @@ def clear() -> int:
         _r.delete(*keys)
     _r.delete(INDEX_KEY)
     return len(keys)
+
+
+def clear_collection(collection: str) -> int:
+    keys = _r.zrange(INDEX_KEY, 0, -1)
+    pipe = _r.pipeline()
+    for k in keys:
+        pipe.hget(k, "scope")
+    scopes = pipe.execute()
+    stale = [k for k, sc in zip(keys, scopes, strict=True) if sc and collection_of(sc.decode()) == collection]
+    if stale:
+        _r.delete(*stale)
+        _r.zrem(INDEX_KEY, *stale)
+    return len(stale)
 
 
 def client() -> redis.Redis:

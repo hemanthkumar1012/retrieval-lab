@@ -8,11 +8,13 @@ flowchart LR
     SC -- hit --> S[Stream cached answer]
     SC -- miss --> R[Retrieve]
     R --> D[Dense: pgvector HNSW]
-    R --> L[Lexical: Postgres FTS]
+    R --> L[Lexical: BM25 in Postgres]
     D --> F[RRF fusion]
     L --> F
     F --> X[Cross-encoder rerank]
-    X --> G[LLM stream]
+    X --> N{Best passage<br/>good enough?}
+    N -- no --> S
+    N -- yes --> G[LLM stream]
     G --> S
     G -->|store answer| SC
 ```
@@ -21,18 +23,48 @@ flowchart LR
 
 **Postgres for both retrievers.** One database holds vectors and the full-text
 index, so a chunk is written once and there is no second system to keep in sync.
-The cost is that `ts_rank_cd` is not BM25. If lexical quality turns out to matter,
-the lexical stage is one function (`lexical_search`) and can be swapped out.
+Postgres has no BM25 of its own and Supabase does not offer the extensions that add it, so
+the statistics live in two ordinary tables: `chunk_terms` (an inverted index: term, chunk, count)
+and `chunk_lengths`. A trigger fills them from the chunk's `tsvector`, so stemming and stop words
+are the same as before and no write path can forget them. `bm25_search` scores with one query.
+The first version used `ts_rank_cd`, which has no inverse document frequency. It is still there as
+`LEXICAL_RANKER=ts_rank`, so the benchmark can measure the difference.
 
-**Rank fusion, not score fusion.** Cosine similarity and `ts_rank_cd` live on
+**Rank fusion, not score fusion.** Cosine similarity and BM25 scores live on
 unrelated scales. Reciprocal rank fusion needs no calibration and has a single
 constant (k=60).
 
-**Lexical weight.** Fusion is weighted: the vector list counts 1.0 and the full-text list 0.1 by
-default. The benchmark sweep shows equal weights score below vector search alone on SciFact.
+**Lexical weight.** Fusion is weighted: the vector list counts 1.0 and the keyword list
+`LEXICAL_WEIGHT`. The README has the sweep.
 
-**OR-ed lexical query.** `plainto_tsquery` ANDs every term, so a long natural-language
-question matches almost nothing. Terms are OR-ed and ranked instead.
+**Collections.** Every document and chunk belongs to one: `scifact`, `handbook`, or a visitor's
+`ws_...` workspace. Vector search, BM25 statistics and the semantic cache are all scoped to it. BM25
+has to be: a word that is rare in one set of documents can be common in another. Collections under
+2,000 chunks skip the shared HNSW index and are compared exactly, which is faster at that size
+and cannot miss a neighbour.
+
+**Workspaces without a login.** The first upload returns a random 128-bit id that works like a
+password. It travels in a header or request body, never in a URL, so it does not end up in logs, the
+browser history or a shared link. Documents expire after 24 hours and expired ones are deleted before
+any workspace is read. A real product would tie the workspace to a signed-in user instead.
+
+**Light parsers instead of Unstructured.** Unstructured was the first choice. With only its Word
+support the install grew from 217 MB to 580 MB, and a Vercel function may have 500 MB. pypdf,
+python-docx and lxml cover the same formats in about 20 MB. What is lost: OCR for scans and table
+detection in PDFs.
+
+**Chunks never cross a page or heading.** Each chunk then has exactly one place to cite. The cost is
+that a sentence running over a page break is split. The heading is repeated in every chunk of its
+section, which also helps retrieval.
+
+**Two chances to say no.** Before the model is called, the best passage must score at least
+`MIN_RERANK_SCORE` with the cross-encoder, which reads question and passage together. That stops
+unrelated questions for free. Questions that sound right but have no answer get past it, so the
+prompt also gives the model an exact sentence to refuse with. Refusals are never cached.
+
+**Fetching pages safely.** `app/fetch.py` opens addresses that visitors type, so it only connects to
+public IPv4 addresses on ports 80 and 443. It connects to the address it checked instead of
+resolving the name twice, and checks every redirect again.
 
 **Iterative HNSW scans.** All strategies share one HNSW index and pgvector applies the
 `strategy` filter after the index scan. Without iterative scans a query for 40 chunks
@@ -52,7 +84,7 @@ computing recall, MRR and nDCG.
 next to the documents (`semantic_cache`, `rate_limits`), so the live demo needs no Redis. Redis
 stays supported through `REDIS_URL`; `app/cache.py` picks the backend at startup.
 
-**Semantic cache scope.** Entries are keyed by chunking strategy and retrieval mode as well
+**Semantic cache scope.** Entries are keyed by collection, chunking strategy and retrieval mode as well
 as by query embedding, so changing the retrieval configuration never serves a stale answer
 from a different one. Lookup is a linear scan over at most 2000 entries; beyond that it
 should become an ANN index.
@@ -81,4 +113,6 @@ breakdown so regressions can be pinned to a stage.
   (cosine 0.98), but only the SciFact benchmark says what that costs in recall.
 - The rate limiter is a fixed window per client IP and fails open if the cache database is down.
 - On a serverless host the first request after idle pays for loading the models.
-- `ts_rank_cd` is not BM25, so the `bm25` mode label is shorthand for "Postgres full-text".
+- Scanned PDFs have no text layer and are rejected. Multi-column PDFs can come out in the wrong order.
+- The refusal threshold was chosen on 48 hand-written questions, 16 of them unanswerable.
+- Uploads are embedded inside the request, so one document is limited to 250 chunks.

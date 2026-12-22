@@ -33,13 +33,36 @@ class Settings(BaseSettings):
 
     default_strategy: str = "recursive_256"
 
-    # weight of the full-text list in rank fusion (the vector list is 1.0). Postgres full-text
-    # ranking is a much weaker retriever than the vectors on SciFact, and nDCG@10 rises steadily
-    # as its weight falls: 0.627 at 1.0, 0.678 at 0.25, 0.705 at 0.1 (README, Results).
-    lexical_weight: float = 0.1
+    # "bm25" scores with the inverted index in chunk_terms. "ts_rank" is the older Postgres
+    # full-text ranking, kept so the benchmark can show the difference.
+    lexical_ranker: str = "bm25"
+    bm25_k1: float = 1.2
+    bm25_b: float = 0.75
+
+    # weight of the keyword list in rank fusion (the vector list is 1.0). With BM25 every weight from
+    # 0.1 to 1 scores the same on SciFact, so both lists count equally. ts_rank needs about 0.1.
+    lexical_weight: float = 1.0
 
     # HNSW candidate list size per scan batch (pgvector hnsw.ef_search)
     hnsw_ef_search: int = 100
+    # collections with fewer chunks than this are scanned exactly. All collections share one HNSW
+    # index, so a ten-page upload would otherwise be searched through everyone else's neighbours.
+    exact_scan_below: int = 2000
+
+    # /ask refuses instead of answering when the best reranked passage scores below this
+    # (cross-encoder logit). On the sample handbook -8 refuses no answerable question and stops 9 of
+    # 16 unanswerable ones before any model call; the prompt handles the rest (bench/handbook_bench.py).
+    min_rerank_score: float = -8.0
+
+    # visitor uploads: private to a random workspace id and deleted after the TTL
+    uploads_enabled: bool = True
+    max_upload_mb: float = 4.0  # Vercel rejects request bodies above 4.5 MB
+    max_upload_pages: int = 60
+    max_upload_chunks: int = 250  # embedding time has to fit in one serverless request
+    max_workspace_docs: int = 10
+    max_private_chunks: int = 20000  # across all workspaces, protects a small database
+    workspace_ttl_hours: int = 24
+    uploads_per_minute: int = 6
 
     # public-deployment guards. Empty ADMIN_TOKEN leaves /ingest and DELETE /cache open (local dev).
     admin_token: str = ""

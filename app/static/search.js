@@ -1,10 +1,11 @@
 // The search view: ask a question, stream the answer, compare the four retrieval modes.
 
 import { $, el, ms, reducedMotion, store, svgEl } from "./dom.js";
+import { askForUpload, collectionId, selectedCollection, setCollection } from "./library.js";
 
 const STAGES = {
   dense: { label: "Vector search", color: "var(--dense)" },
-  lexical: { label: "Full-text search", color: "var(--lexical)" },
+  lexical: { label: "Keyword search", color: "var(--lexical)" },
   fusion: { label: "Rank fusion", color: "var(--fusion)" },
   rerank: { label: "Rerank", color: "var(--rerank)" },
 };
@@ -13,7 +14,7 @@ const CHIP_LABELS = { dense: "meaning", lexical: "keywords" };
 
 const MODES = [
   { id: "dense", name: "Meaning", blurb: "pgvector only", color: "var(--dense)" },
-  { id: "bm25", name: "Keywords", blurb: "Postgres full-text only", color: "var(--lexical)" },
+  { id: "bm25", name: "Keywords", blurb: "BM25 only", color: "var(--lexical)" },
   { id: "hybrid", name: "Hybrid", blurb: "both lists, fused", color: "var(--fusion)" },
   { id: "hybrid_rerank", name: "Hybrid + rerank", blurb: "fused, then reordered", color: "var(--rerank)" },
 ];
@@ -25,13 +26,19 @@ const STOPWORDS = new Set(
 // Symbols the model tends to emit as LaTeX; swap the common ones for real characters.
 const LATEX_SYMBOLS = { "\\ge": "≥", "\\geq": "≥", "\\le": "≤", "\\leq": "≤", "\\approx": "≈", "\\times": "×", "\\pm": "±", "\\%": "%" };
 
+const REFUSALS = {
+  no_evidence: "No passage was close enough to the question, so the language model was not asked. ",
+  model: "The language model read the passages and did not find the answer in them. ",
+};
+
 const HISTORY_KEY = "retrieval-lab.history";
 const HISTORY_SIZE = 6;
 
 let currentRun = 0; // bumped on every submit so late responses from an older question are ignored
 let controller = null;
 let lastQuery = "";
-let compareFor = ""; // the query the comparison board currently shows
+let lastCollection = "scifact";
+let compareFor = ""; // the collection and query the comparison board currently shows
 
 /* ---------- text helpers ---------- */
 
@@ -112,7 +119,7 @@ function renderAnswer(text, streaming) {
 /* ---------- pipeline trace ---------- */
 
 function renderPending() {
-  $("trace").replaceChildren(el("p", { class: "trace-note" }, "Searching the corpus…"), el("div", { class: "trace-bar pending" }));
+  $("trace").replaceChildren(el("p", { class: "trace-note" }, "Searching the documents…"), el("div", { class: "trace-bar pending" }));
 }
 
 function renderCacheHit(similarity, totalMs) {
@@ -141,6 +148,10 @@ function renderTrace(timings) {
 
 /* ---------- sources ---------- */
 
+/** "Travel and Expense Policy", or the bare id for documents stored without a title. */
+const docName = (hit) => hit.title || `Document ${hit.doc_id}`;
+const docPlace = (hit) => (hit.page ? `Page ${hit.page}` : hit.section);
+
 function sourceCard(hit, i, terms) {
   const chips = Object.entries(hit.ranks ?? {}).map(([name, rank]) => {
     const stage = STAGES[name];
@@ -156,7 +167,8 @@ function sourceCard(hit, i, terms) {
       el("span", { class: "source-n" }, String(i + 1)),
       hit.web
         ? el("a", { class: "source-doc", href: hit.url, target: "_blank", rel: "noopener noreferrer" }, hit.title)
-        : el("span", { class: "source-doc" }, `Document ${hit.doc_id}`),
+        : el("span", { class: "source-doc" }, docName(hit)),
+      ...(docPlace(hit) ? [el("span", { class: "chip place" }, docPlace(hit))] : []),
       ...(hit.web ? [el("span", { class: "chip", style: "--c:var(--cache)" }, "Web")] : chips),
       ...(hit.web ? [] : [el("span", { class: "source-score", title: "Score from the last stage that ran" }, hit.score.toFixed(3))]),
     ),
@@ -218,10 +230,16 @@ async function httpError(res) {
 }
 
 export async function ask(query) {
+  const collection = collectionId();
+  if (!collection) {
+    askForUpload();
+    return;
+  }
   const run = ++currentRun;
   controller?.abort();
   controller = new AbortController();
   lastQuery = query;
+  lastCollection = collection;
   rememberQuery(query);
 
   $("results").hidden = false;
@@ -246,7 +264,7 @@ export async function ask(query) {
     const res = await fetch("/ask", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query, mode: selectedMode(), use_cache: $("use-cache").checked, web: $("use-web").checked }),
+      body: JSON.stringify({ query, collection, mode: selectedMode(), use_cache: $("use-cache").checked, web: $("use-web").checked }),
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(await httpError(res));
@@ -279,6 +297,7 @@ export async function ask(query) {
           $("answer").prepend(el("p", { class: "notice", role: "alert" }, data.message));
         } else if (event === "done") {
           paint(false);
+          if (data.refused) webNote += REFUSALS[data.reason] ?? "";
           const first = data.first_token_ms ? `First token after ${ms(data.first_token_ms)}. ` : "";
           $("answer-foot").textContent = `${webNote}${first}Finished in ${ms(data.total_ms)}.`;
         }
@@ -304,16 +323,18 @@ export function showTab(name) {
     $(`tab-${id}`).setAttribute("aria-selected", String(active));
     $(`panel-${id}`).hidden = !active;
   }
-  if (name === "compare" && lastQuery && compareFor !== lastQuery) loadCompare(lastQuery);
+  if (name === "compare" && lastQuery && compareFor !== compareKey()) loadCompare(lastQuery);
   if (name === "compare") requestAnimationFrame(drawLines);
 }
+
+const compareKey = () => `${lastCollection}\n${lastQuery}`;
 
 async function searchMode(mode, query) {
   try {
     const res = await fetch("/search", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query, mode: mode.id, k: 5 }),
+      body: JSON.stringify({ query, collection: lastCollection, mode: mode.id, k: 5 }),
     });
     if (!res.ok) throw new Error(await httpError(res));
     return { mode, ...(await res.json()) };
@@ -336,18 +357,19 @@ function cell(hit, i) {
     "li",
     { class: "cell", "data-doc": hit.doc_id },
     el("span", { class: "cell-rank" }, `#${i + 1}`),
-    el("div", {}, el("div", { class: "cell-doc" }, `Document ${hit.doc_id}`), el("p", { class: "cell-text" }, hit.text)),
+    el("div", {}, el("div", { class: "cell-doc" }, [docName(hit), docPlace(hit)].filter(Boolean).join(", ")), el("p", { class: "cell-text" }, hit.text)),
   );
 }
 
 async function loadCompare(query) {
-  compareFor = query;
+  const key = compareKey();
+  compareFor = key;
   const board = $("board");
   $("overlap").replaceChildren();
   board.replaceChildren(...MODES.map((m) => column(m, "searching…", el("p", { class: "col-empty" }, "Searching…"))));
 
   const results = await Promise.all(MODES.map((m) => searchMode(m, query)));
-  if (compareFor !== query) return;
+  if (compareFor !== key) return;
 
   board.replaceChildren(
     svgEl("svg", { class: "board-lines", "aria-hidden": "true" }),
@@ -426,11 +448,18 @@ function renderOverlap(results) {
 /* ---------- history and sharing ---------- */
 
 function rememberQuery(query) {
+  const url = new URL(location.href);
+  $("share").hidden = selectedCollection() === "mine";
+  if (selectedCollection() === "mine") {
+    // questions about private files stay out of the address bar and the history
+    url.search = "";
+    history.replaceState(null, "", url);
+    return;
+  }
   const list = [query, ...store.get(HISTORY_KEY, []).filter((q) => q !== query)].slice(0, HISTORY_SIZE);
   store.set(HISTORY_KEY, list);
   renderHistory();
-  const url = new URL(location.href);
-  url.search = new URLSearchParams({ q: query, mode: selectedMode() }).toString();
+  url.search = new URLSearchParams({ q: query, mode: selectedMode(), in: selectedCollection() }).toString();
   history.replaceState(null, "", url);
 }
 
@@ -489,6 +518,7 @@ export function initSearch() {
   // a shared link such as /?q=...&mode=hybrid runs straight away
   const params = new URLSearchParams(location.search);
   if (params.get("mode")) setMode(params.get("mode"));
+  if (params.get("in") === "handbook") setCollection("handbook");
   const shared = params.get("q")?.trim();
   if (shared) {
     $("q").value = shared;

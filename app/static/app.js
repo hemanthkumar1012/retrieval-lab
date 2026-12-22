@@ -2,6 +2,7 @@
 
 import { initBenchmarks, showBenchmarks } from "./benchmarks.js";
 import { $, store } from "./dom.js";
+import { applyServer, initLibrary } from "./library.js";
 import { initSearch, setMode } from "./search.js";
 
 const THEME_KEY = "retrieval-lab.theme";
@@ -37,6 +38,7 @@ async function loadStatus() {
     const res = await fetch("/health");
     if (!res.ok) throw new Error(res.status);
     const info = await res.json();
+    applyServer(info);
     box.dataset.state = "ok";
     $("status-text").textContent = `${info.chunks.toLocaleString()} passages, ${info.cache} cache`;
   } catch {
@@ -78,6 +80,7 @@ function initShortcuts() {
 }
 
 initTheme();
+initLibrary();
 initSearch();
 initBenchmarks();
 initShortcuts();

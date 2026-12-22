@@ -28,7 +28,15 @@ const LATEX_SYMBOLS = { "\\ge": "≥", "\\geq": "≥", "\\le": "≤", "\\leq": "
 
 const REFUSALS = {
   no_evidence: "No passage was close enough to the question, so the language model was not asked. ",
+  evidence_unchecked: "The passages could not be checked against the question in time, so the language model was not asked. ",
   model: "The language model read the passages and did not find the answer in them. ",
+};
+
+// How the adaptive mode ordered the passages, by the route the server reports.
+const ROUTES = {
+  keywords: "Adaptive: the identifier was found word for word, so keyword order was used. ",
+  hybrid: "Adaptive: both searches agreed, so full reranking was skipped. ",
+  rerank: "Adaptive: the searches were not clear enough, so the passages were reranked. ",
 };
 
 const HISTORY_KEY = "retrieval-lab.history";
@@ -214,7 +222,7 @@ export const selectedMode = () => document.querySelector('input[name="mode"]:che
 
 export function setMode(id) {
   const input = document.querySelector(`input[name="mode"][value="${id}"]`);
-  if (input) input.checked = true;
+  if (input && !input.closest("label").hidden) input.checked = true;
 }
 
 function parseEvent(block) {
@@ -285,7 +293,7 @@ export async function ask(query) {
 
         if (event === "meta") {
           renderSources(data.sources, query);
-          webNote = data.web_error ? `${data.web_error} ` : "";
+          webNote = (data.web_error ? `${data.web_error} ` : "") + (ROUTES[data.route?.route] ?? "");
           if (data.cache === "hit") renderCacheHit(data.similarity, performance.now() - started);
           else renderTrace(data.timings_ms);
           $("answer").replaceChildren(el("p", { class: "waiting" }, "Writing an answer…"));

@@ -62,6 +62,14 @@ section, which also helps retrieval.
 unrelated questions for free. Questions that sound right but have no answer get past it, so the
 prompt also gives the model an exact sentence to refuse with. Refusals are never cached.
 
+**Skipping the reranker without skipping the check.** The refusal gate needs a cross-encoder score, so
+an adaptive mode that merely returned the hybrid order would switch refusals off. Confident routes
+therefore score three passages. Those scores may only approve: a low one triggers the normal full
+rerank, which decides exactly as `hybrid_rerank` does. If scoring fails or runs out of time, the evidence
+is `unchecked` and the app refuses. Adaptive answers have their own cache scope, which includes a hash
+of the thresholds. The time budget is checked before scoring starts, because a running ONNX call
+cannot be interrupted.
+
 **Fetching pages safely.** `app/fetch.py` opens addresses that visitors type, so it only connects to
 public IPv4 addresses on ports 80 and 443. It connects to the address it checked instead of
 resolving the name twice, and checks every redirect again.

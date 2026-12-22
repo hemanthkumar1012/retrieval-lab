@@ -60,6 +60,10 @@ the API, no build step. It is a few small ES modules (`app/static/*.js`) and han
    not find the answer and never calls the model. Otherwise the model answers from the passages, with
    an exact sentence to use when they do not help.
 
+There is also an optional **adaptive** mode, off by default (`ADAPTIVE_ENABLED=true`). It skips the full
+rerank when both searches already agree, and still scores three passages so that it can refuse. See
+[Adaptive retrieval](#adaptive-retrieval).
+
 Uploaded files are split by page (PDF) or heading (Word, HTML, Markdown), and chunks never cross one,
 so every citation points at a single place.
 
@@ -158,6 +162,27 @@ The refusal threshold (-8) wrongly stops none of these 32 questions and none of 
 queries. It stops 9 of the 16 unanswerable ones before any model call. The other 7 sound like the
 handbook ("What is the hotel limit in Singapore?") and are left to the prompt. The set is small and
 was also used to choose the threshold, so take these as a sanity check, not a score.
+
+### Adaptive retrieval
+
+`mode: "adaptive"` runs both searches, then reranks only if they disagree, the question is very short,
+or the shared first passage covers under 80% of its words. A question with an identifier such as
+`KS-5003` keeps keyword order when the first match contains it. On 400 SQuAD 2.0 questions from 35
+articles that were not used to choose the threshold (local run, two shared CPU cores, retrieval time only):
+
+| method | right passage first | nDCG@10 | p50 ms | p95 ms | mean ms |
+|---|---|---|---|---|---|
+| hybrid | 0.754 | 0.863 | 18 | 23 | 19 |
+| hybrid + rerank (20 passages) | 0.898 | 0.932 | 492 | 581 | 486 |
+| adaptive | 0.898 | 0.932 | 460 | 573 | 367 |
+
+It gives the reranker's quality with 24% less time on average. The slowest questions gain nothing,
+because they are the ones that still need reranking. It made the same refusal decision as always
+reranking on every question. The reranker matters far more here than on SciFact, which is why it is not
+simply switched off. On SciFact, where reranking adds nothing, adaptive matched it with 12% less time, but
+plain hybrid was just as good and far faster. The gain depends on the documents, so the mode stays opt-in.
+`make adaptive-bench` runs it on the handbook, and [docs/upgrade-progress.md](docs/upgrade-progress.md)
+has the full evidence.
 
 ### Answer quality
 

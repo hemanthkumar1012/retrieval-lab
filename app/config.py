@@ -54,6 +54,19 @@ class Settings(BaseSettings):
     # 16 unanswerable ones before any model call; the prompt handles the rest (bench/handbook_bench.py).
     min_rerank_score: float = -8.0
 
+    # Adaptive retrieval (app/adaptive.py): an extra mode="adaptive" that skips most reranking.
+    # Off by default, and the other modes behave the same either way.
+    adaptive_enabled: bool = False
+    adaptive_short_query_terms: int = 2  # questions with this many words or fewer are always reranked
+    # The lowest share of question words the shared first passage must contain, in steps of 0.1, at
+    # which skipping the reranker cost at most one point of top-1 accuracy on 1,200 SQuAD 2.0 *train*
+    # questions (docs/upgrade-progress.md).
+    adaptive_min_coverage: float = 0.8
+    adaptive_probe_depth: int = 3  # passages still scored when reranking is skipped
+    adaptive_probe_margin: float = 1.0
+    adaptive_rerank_depth: int = 20
+    adaptive_rerank_budget_ms: float = 1500.0  # 0 means no limit
+
     # visitor uploads: private to a random workspace id and deleted after the TTL
     uploads_enabled: bool = True
     max_upload_mb: float = 4.0  # Vercel rejects request bodies above 4.5 MB

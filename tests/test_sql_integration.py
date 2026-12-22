@@ -168,6 +168,44 @@ def test_collections_do_not_see_each_other(vectors):
         settings.exact_scan_below = 0
 
 
+def test_adaptive_retrieval_against_postgres(vectors, monkeypatch):
+    from app import adaptive
+
+    col = "ws_" + "c" * 32
+    texts = {"p1": "KS-5003 restart the sync queue", "p2": "KS-5003 never restart the sync queue",
+             "p3": "holiday calendar for the office"}
+    with conn() as c:
+        for i, (doc_id, text) in enumerate(texts.items()):
+            c.execute("INSERT INTO documents (id, title, collection) VALUES (%s, %s, %s)",
+                      (doc_id, doc_id, col))
+            c.execute(
+                "INSERT INTO chunks (doc_id, strategy, idx, text, collection, embedding)"
+                " VALUES (%s, 'a', 0, %s, %s, %s)", (doc_id, text, col, vectors["a"][i]))
+        first = c.execute("SELECT id FROM chunks WHERE doc_id = 'p1'").fetchone()[0]
+
+    # stop words do not count, and neither does another collection's text
+    assert adaptive.term_coverage("restart the holiday queue", first, "a", col) == (3, 2)
+    assert adaptive.term_coverage("restart the holiday queue", first, "a", "scifact") == (3, 0)
+    assert adaptive.term_coverage("the of and", first, "a", col) == (0, 0)
+    assert adaptive.term_coverage("restart", None, "a", col) == (1, 0)
+
+    monkeypatch.setattr(adaptive, "rerank_scores", lambda q, ps, batch_size=16: [5.0 for _ in ps])
+    r = adaptive.adaptive_retrieve("KS-5003", "a", 5, qvec=vectors["a"][2], collection=col)
+    assert (r.decision.route, r.decision.evidence) == ("keywords", "passed")
+    # passages that contradict each other are both returned, the model has to see the conflict
+    assert {h.doc_id for h in r.hits[:2]} == {"p1", "p2"}
+    assert {h.doc_id for h in r.hits} == set(texts)
+
+    empty = adaptive.adaptive_retrieve("KS-5003", "a", 5, qvec=vectors["a"][2], collection="ws_" + "d" * 32)
+    assert empty.hits == [] and empty.decision.evidence == "failed"
+
+    # a deleted document is gone from the next search
+    with conn() as c:
+        c.execute("DELETE FROM documents WHERE id = 'p1'")
+    r = adaptive.adaptive_retrieve("KS-5003", "a", 5, qvec=vectors["a"][2], collection=col)
+    assert "p1" not in {h.doc_id for h in r.hits}
+
+
 def test_lexical_stopword_only_query_returns_nothing(vectors):
     assert lexical_search("is it the", "lex", 5) == []
 

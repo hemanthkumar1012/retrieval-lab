@@ -149,6 +149,7 @@ function fileJob(file) {
 
 /** `info` comes from /health, so the page only offers what this server has. */
 export function applyServer(info) {
+  $("mode-adaptive").hidden = !info.adaptive;
   document.querySelector('[data-collection="handbook"]').hidden = !info.collections?.handbook;
   document.querySelector('[data-collection="mine"]').hidden = !info.uploads;
   if (document.querySelector('input[name="collection"]:checked').closest("label").hidden) setCollection("scifact");

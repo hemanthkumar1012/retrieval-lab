@@ -37,6 +37,12 @@ jobs:
           docker compose exec -T api python -m bench.run_bench --strategies $STRATEGIES --lexical-rankers $RANKERS --lexical-weights $WEIGHTS ${LIMIT:+--limit "$LIMIT"}
       - name: handbook benchmark (right page found, refusals)
         run: docker compose exec -T api python -m bench.handbook_bench
+      - name: adaptive retrieval against hybrid and rerank
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          docker compose exec -T api python -m bench.adaptive_bench
+          docker compose exec -T api python -m bench.adaptive_bench --scifact ${LIMIT:+--limit "$LIMIT"}
       - name: cache threshold benchmark
         run: docker compose exec -T api python -m bench.cache_bench
       - name: publish results
@@ -53,6 +59,10 @@ jobs:
             echo "## Sample handbook"
             echo
             cat results/handbook.md
+            echo
+            echo "## Adaptive retrieval"
+            echo
+            cat results/adaptive_*.md
             echo
             echo "## Semantic cache thresholds"
             echo

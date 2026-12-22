@@ -4,6 +4,7 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 import httpx
@@ -14,7 +15,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import cache, documents
+from . import adaptive, cache, documents
+from .adaptive import adaptive_retrieve
 from .cache_scope import DEFAULT_TENANT, TENANT_PATTERN
 from .chunking import STRATEGIES
 from .config import settings
@@ -116,14 +118,31 @@ class QueryRequest(BaseModel):
 
 
 def _check(req: QueryRequest):
-    if req.mode not in MODES:
-        raise HTTPException(400, f"mode must be one of {MODES}")
+    modes = (*MODES, adaptive.MODE) if settings.adaptive_enabled else MODES
+    if req.mode not in modes:
+        raise HTTPException(400, f"mode must be one of {modes}")
     if req.strategy not in STRATEGIES:
         raise HTTPException(400, f"strategy must be one of {sorted(STRATEGIES)}")
     if not documents.is_searchable(req.collection):
         raise HTTPException(400, "unknown collection")
     if documents.is_workspace(req.collection):
         documents.purge_expired()
+
+
+def _search(req: QueryRequest, qvec=None):
+    """(hits, timings, adaptive decision or None)."""
+    if req.mode == adaptive.MODE:
+        r = adaptive_retrieve(req.query, req.strategy, req.k, qvec=qvec, collection=req.collection)
+        return r.hits, r.timings, r.decision
+    hits, timings = retrieve(
+        req.query, req.strategy, req.mode, req.k, qvec=qvec, collection=req.collection
+    )
+    return hits, timings, None
+
+
+def _route_json(decision) -> dict:
+    """An extra field for the adaptive mode only, so the other responses keep their shape."""
+    return {"route": asdict(decision)} if decision else {}
 
 
 def _hit_json(h):
@@ -154,7 +173,8 @@ def health():
         ).fetchall()
     counts = dict(rows)
     return {"ok": True, "chunks": sum(counts.values()), "collections": counts, "cache": cache.BACKEND,
-            "uploads": settings.uploads_enabled}
+            "uploads": settings.uploads_enabled,
+            **({"adaptive": True} if settings.adaptive_enabled else {})}
 
 
 @app.post("/ingest", dependencies=[Depends(require_admin)])
@@ -206,15 +226,17 @@ def delete_document(doc_id: str, workspace: str | None = Depends(workspace_heade
 @app.post("/search", dependencies=[Depends(rate_limit)])
 def search(req: QueryRequest):
     _check(req)
-    hits, timings = retrieve(req.query, req.strategy, req.mode, req.k, collection=req.collection)
-    return {"hits": [_hit_json(h) for h in hits], "timings_ms": {k: round(v, 1) for k, v in timings.items()}}
+    hits, timings, decision = _search(req)
+    return {"hits": [_hit_json(h) for h in hits], "timings_ms": {k: round(v, 1) for k, v in timings.items()},
+            **_route_json(decision)}
 
 
 @app.post("/ask", dependencies=[Depends(rate_limit)])
 async def ask(req: QueryRequest):
     """Server-sent events: `meta` first (sources, timings, cache info), then
     `token` events as the model writes, then `done`. `done.refused` is true when the documents
-    do not hold the answer: `no_evidence` means the model was never asked, `model` that it declined."""
+    do not hold the answer: `no_evidence` means the model was never asked, `model` that it declined.
+    The adaptive mode adds `evidence_unchecked`: the passages could not be scored, so it refuses too."""
     await run_in_threadpool(_check, req)
 
     async def gen():
@@ -223,9 +245,10 @@ async def ask(req: QueryRequest):
 
         # web answers go stale, so they neither read nor fill the cache
         use_cache = req.use_cache and not req.web
+        cache_mode = adaptive.cache_mode() if req.mode == adaptive.MODE else req.mode
         if use_cache:
             hit = await run_in_threadpool(
-                cache.lookup, qvec, req.strategy, req.mode, req.tenant, req.collection
+                cache.lookup, qvec, req.strategy, cache_mode, req.tenant, req.collection
             )
             if hit:
                 yield _sse("meta", {"cache": "hit", "similarity": hit["cache_similarity"],
@@ -234,9 +257,7 @@ async def ask(req: QueryRequest):
                 yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1)})
                 return
 
-        retrieval_job = run_in_threadpool(
-            retrieve, req.query, req.strategy, req.mode, req.k, qvec=qvec, collection=req.collection
-        )
+        retrieval_job = run_in_threadpool(_search, req, qvec)
         web_hits, web_error = [], None
         if req.web:
             async def fetch_web():
@@ -246,20 +267,25 @@ async def ask(req: QueryRequest):
                     log.warning("web search failed: %s", type(e).__name__)
                     return [], "Web search was unavailable, so this answer uses the knowledge base only."
 
-            (hits, timings), (web_hits, web_error) = await asyncio.gather(retrieval_job, fetch_web())
+            found, (web_hits, web_error) = await asyncio.gather(retrieval_job, fetch_web())
+            hits, timings, decision = found
         else:
-            hits, timings = await retrieval_job
+            hits, timings, decision = await retrieval_job
         sources = [_hit_json(h) for h in hits]
         for w in web_hits:
             sources.append({"chunk_id": None, "doc_id": w["title"], "score": 0.0, "ranks": {},
                             "text": w["text"], "web": True, "url": w["url"], "title": w["title"]})
         yield _sse("meta", {"cache": "miss", "sources": sources, "web_error": web_error,
-                            "timings_ms": {k: round(v, 1) for k, v in timings.items()}})
+                            "timings_ms": {k: round(v, 1) for k, v in timings.items()},
+                            **_route_json(decision)})
 
-        if not web_hits and not has_evidence(hits, req.mode):
+        evidence = decision.evidence == "passed" if decision else has_evidence(hits, req.mode)
+        if not web_hits and not evidence:
+            unchecked = decision is not None and decision.evidence == "unchecked"
             yield _sse("token", NOT_FOUND)
             yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1),
-                                "refused": True, "reason": "no_evidence"})
+                                "refused": True,
+                                "reason": "evidence_unchecked" if unchecked else "no_evidence"})
             return
 
         parts = []
@@ -290,7 +316,7 @@ async def ask(req: QueryRequest):
         refused = is_refusal(answer)
         if use_cache and not refused and settings.llm_api_key:
             await run_in_threadpool(
-                cache.store, req.query, qvec, req.strategy, req.mode,
+                cache.store, req.query, qvec, req.strategy, cache_mode,
                 {"answer": answer, "sources": sources}, req.tenant, req.collection,
             )
         yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1),

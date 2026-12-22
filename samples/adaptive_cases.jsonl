@@ -1,0 +1,28 @@
+{"kind": "identifier", "question": "KS-4012", "doc": "customer-support-playbook.md", "place": "Sync error codes"}
+{"kind": "identifier", "question": "what should I do about KS-4031", "doc": "customer-support-playbook.md", "place": "Sync error codes"}
+{"kind": "identifier", "question": "portal shows FP-101 when I submit", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "identifier", "question": "ks-5003 fix", "doc": "customer-support-playbook.md", "place": "Sync error codes"}
+{"kind": "paraphrase", "question": "My phone got nicked on the train, who do I ring?", "doc": "it-and-security-guide.html", "place": "Lost or stolen devices"}
+{"kind": "paraphrase", "question": "Is booze covered when I take a customer out?", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "paraphrase", "question": "I am down with fever, by when should I let my boss know?", "doc": "leave-policy.docx", "place": "Sick leave"}
+{"kind": "paraphrase", "question": "How quickly do I get reimbursed once it is signed off?", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "paraphrase", "question": "The whole product is dead for a customer at 3 a.m., how fast do we answer?", "doc": "customer-support-playbook.md", "place": "Priority levels"}
+{"kind": "paraphrase", "question": "Can I fly in a better seat on a very long trip?", "doc": "travel-and-expense-policy.pdf", "place": 1}
+{"kind": "paraphrase", "question": "We just adopted a baby, how much time off is there?", "doc": "leave-policy.docx", "place": "Parental leave"}
+{"kind": "paraphrase", "question": "Do I have to pick a new login secret every few months?", "doc": "it-and-security-guide.html", "place": "Passwords and sign-in"}
+{"kind": "short", "question": "refunds", "doc": "customer-support-playbook.md", "place": "Refunds"}
+{"kind": "short", "question": "VPN", "doc": "it-and-security-guide.html", "place": "Working remotely"}
+{"kind": "short", "question": "receipts", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"kind": "short", "question": "carry over", "doc": "leave-policy.docx", "place": "Carrying leave over"}
+{"kind": "lookup", "question": "What is the overnight train class for journeys longer than 12 hours?", "doc": "travel-and-expense-policy.pdf", "place": 1}
+{"kind": "lookup", "question": "How many paid sick leave days do I get a year?", "doc": "leave-policy.docx", "place": "Sick leave"}
+{"kind": "lookup", "question": "How many public holidays does the office close for each year?", "doc": "leave-policy.docx", "place": "Public holidays"}
+{"kind": "lookup", "question": "How much per kilometre is paid for two-wheelers?", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"kind": "no_answer", "question": "KS-7777"}
+{"kind": "no_answer", "question": "what does FP-999 mean"}
+{"kind": "no_answer", "question": "Is parking free at the Bengaluru office?"}
+{"kind": "no_answer", "question": "How do I claim relocation costs?"}
+{"kind": "no_answer", "question": "salary"}
+{"kind": "no_answer", "question": "How long is the probation period?"}
+{"kind": "no_answer", "question": "What is the boiling point of nitrogen?"}
+{"kind": "no_answer", "question": "Who painted the Mona Lisa?"}

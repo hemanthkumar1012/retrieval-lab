@@ -1,0 +1,48 @@
+{"question": "What is the hotel limit per night in Mumbai?", "answer": "Rs. 6,500 a night, not counting taxes.", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"question": "How much can I spend on a hotel in Jaipur?", "answer": "Rs. 4,000 a night, the limit for all other Indian cities.", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"question": "How far in advance should I book a flight?", "answer": "At least 10 days before departure, through the travel desk.", "doc": "travel-and-expense-policy.pdf", "place": 1}
+{"question": "Will the company pay for business class on a 14 hour flight?", "answer": "No. Business class is not reimbursed for any grade. Premium economy is allowed above 8 hours.", "doc": "travel-and-expense-policy.pdf", "place": 1}
+{"question": "How much do I get per km if I use my own car?", "answer": "Rs. 11 per kilometre.", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"question": "Do I need a receipt for a Rs. 300 expense?", "answer": "No. Receipts are needed only above Rs. 500; below that a short description is enough.", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"question": "I forgot to claim a bill from 45 days ago. Can I still claim it?", "answer": "Yes, with a reason and approval from the finance controller, because it is between 31 and 60 days old.", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"question": "What does error FP-117 mean?", "answer": "The cost centre is closed. Ask your manager for the new one.", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"question": "FP-204", "answer": "The same bill was already claimed.", "doc": "travel-and-expense-policy.pdf", "place": 3}
+{"question": "What is the meal allowance if the client gives us lunch?", "answer": "Rs. 800 for that day instead of Rs. 1,200.", "doc": "travel-and-expense-policy.pdf", "place": 2}
+{"question": "How many days of annual leave do full-time employees get?", "answer": "21 days each calendar year.", "doc": "leave-policy.docx", "place": "Annual leave"}
+{"question": "Can I move unused vacation days into next year?", "answer": "Yes, up to 5 days, and they must be used by 31 March.", "doc": "leave-policy.docx", "place": "Carrying leave over"}
+{"question": "When do I need a doctor's note?", "answer": "When you are sick for more than 3 days in a row.", "doc": "leave-policy.docx", "place": "Sick leave"}
+{"question": "How long is paid leave for a new father?", "answer": "Partners get 4 weeks of paid leave.", "doc": "leave-policy.docx", "place": "Parental leave"}
+{"question": "How many weeks of leave does an adoptive parent get?", "answer": "12 weeks of paid leave.", "doc": "leave-policy.docx", "place": "Parental leave"}
+{"question": "I worked on a public holiday while on call. What do I get?", "answer": "One day off in return, to be used within 60 days.", "doc": "leave-policy.docx", "place": "Public holidays"}
+{"question": "How early must I ask for a three week holiday?", "answer": "30 days before, because it is more than 10 working days.", "doc": "leave-policy.docx", "place": "Annual leave"}
+{"question": "How long must my password be?", "answer": "At least 14 characters.", "doc": "it-and-security-guide.html", "place": "Passwords and sign-in"}
+{"question": "Can I get sign-in codes by text message?", "answer": "No. Codes by SMS are not accepted. Use the authenticator app or a hardware key.", "doc": "it-and-security-guide.html", "place": "Passwords and sign-in"}
+{"question": "My laptop was stolen, what should I do?", "answer": "Report it within 2 hours by calling the security desk on extension 4040.", "doc": "it-and-security-guide.html", "place": "Lost or stolen devices"}
+{"question": "Which days do I have to be in the office?", "answer": "Tuesday and Thursday.", "doc": "it-and-security-guide.html", "place": "Working remotely"}
+{"question": "Can I work from Dubai for a month?", "answer": "No. Working from another country is limited to 20 days a year and needs approval from HR and security.", "doc": "it-and-security-guide.html", "place": "Working remotely"}
+{"question": "Am I allowed to paste customer data into an AI assistant?", "answer": "No. Never paste customer data, passwords or unreleased source code into AI tools.", "doc": "it-and-security-guide.html", "place": "AI tools"}
+{"question": "How often are laptops replaced?", "answer": "Every 4 years.", "doc": "it-and-security-guide.html", "place": "Laptops"}
+{"question": "How fast must we reply to a P1 ticket?", "answer": "Within 15 minutes, day and night.", "doc": "customer-support-playbook.md", "place": "Priority levels"}
+{"question": "What is the first reply time when a main feature is broken but there is a workaround?", "answer": "Within 2 hours during business hours (P2).", "doc": "customer-support-playbook.md", "place": "Priority levels"}
+{"question": "A customer wants their money back after 10 days. Is that allowed?", "answer": "Yes. Customers can ask for a full refund within 14 days of buying.", "doc": "customer-support-playbook.md", "place": "Refunds"}
+{"question": "Who approves a refund of Rs. 25,000?", "answer": "The support lead, because agents can approve only up to Rs. 10,000.", "doc": "customer-support-playbook.md", "place": "Refunds"}
+{"question": "KS-5003", "answer": "The sync queue is stuck. Restart it from the admin panel, then tell the platform team.", "doc": "customer-support-playbook.md", "place": "Sync error codes"}
+{"question": "The customer's token has expired, what do I tell them?", "answer": "This is KS-4012. Ask the customer to sign in again.", "doc": "customer-support-playbook.md", "place": "Sync error codes"}
+{"question": "How long is customer data kept after the account is closed?", "answer": "90 days, then it is deleted for good.", "doc": "customer-support-playbook.md", "place": "Data export and deletion"}
+{"question": "What happens when a P1 is still open after 4 hours?", "answer": "The support lead informs the head of engineering and posts an update on the status page every 30 minutes.", "doc": "customer-support-playbook.md", "place": "Escalation"}
+{"question": "What is the hotel limit in Singapore?", "answer": null}
+{"question": "What is the notice period when I resign?", "answer": null}
+{"question": "How much is the yearly bonus?", "answer": null}
+{"question": "Does the company pay for my gym membership?", "answer": null}
+{"question": "What does error FP-310 mean?", "answer": null}
+{"question": "Who is the head of engineering?", "answer": null}
+{"question": "What is the dress code in the office?", "answer": null}
+{"question": "How do I reset my VPN password?", "answer": null}
+{"question": "What is the price of the yearly plan of Kaveri Sync?", "answer": null}
+{"question": "Is there a company car for managers?", "answer": null}
+{"question": "How many days of bereavement leave do I get?", "answer": null}
+{"question": "Which health insurance do we have?", "answer": null}
+{"question": "What is the capital of Australia?", "answer": null}
+{"question": "How do I make sourdough bread?", "answer": null}
+{"question": "Who won the 2011 cricket world cup?", "answer": null}
+{"question": "Does vitamin D reduce fracture risk?", "answer": null}

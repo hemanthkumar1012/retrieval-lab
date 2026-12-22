@@ -7,6 +7,7 @@ from . import cache
 from .chunking import chunk
 from .db import close_pool, conn, open_pool
 from .embeddings import embed_docs
+from .parsing import Parsed, ParseError
 
 
 def ingest(docs: Iterable[dict], strategy: str, batch_docs: int = 64) -> int:
@@ -60,6 +61,45 @@ def _flush(batch: list[dict], strategy: str) -> int:
                 ],
             )
         c.commit()
+    return len(rows)
+
+
+def ingest_sections(
+    doc_id: str,
+    parsed: Parsed,
+    strategy: str,
+    collection: str,
+    source: str | None = None,
+    max_chunks: int | None = None,
+    ttl_hours: int | None = None,
+) -> int:
+    """Stores one parsed file. Chunks never cross a page or heading, so each one has a single,
+    exact place to cite. The heading is repeated in every chunk of its section: "Carry-over"
+    in front of "Up to five days" is what makes that sentence findable."""
+    rows = []  # (idx, text, page, section)
+    for sec in parsed.sections:
+        for piece in chunk(sec.text, strategy):
+            text = f"{sec.heading}\n{piece}" if sec.heading else piece
+            rows.append((len(rows), text, sec.page, sec.heading))
+    if max_chunks and len(rows) > max_chunks:
+        raise ParseError(f"This document is too long ({len(rows)} passages, the limit is {max_chunks}).")
+
+    vecs = embed_docs([r[1] for r in rows])
+    with conn() as c, c.cursor() as cur:
+        cur.execute(
+            """INSERT INTO documents (id, title, source, collection, pages, expires_at)
+               VALUES (%s, %s, %s, %s, %s, now() + make_interval(hours => %s))
+               ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, source = EXCLUDED.source,
+                   pages = EXCLUDED.pages, expires_at = EXCLUDED.expires_at""",
+            (doc_id, parsed.title, source, collection, parsed.pages, ttl_hours),
+        )
+        cur.execute("DELETE FROM chunks WHERE doc_id = %s AND strategy = %s", (doc_id, strategy))
+        cur.executemany(
+            """INSERT INTO chunks (doc_id, strategy, idx, text, page, section, collection, embedding)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            [(doc_id, strategy, idx, text, page, section, collection, vec)
+             for (idx, text, page, section), vec in zip(rows, vecs, strict=True)],
+        )
     return len(rows)
 
 

@@ -26,3 +26,4 @@ else:
 lookup = _backend.lookup
 store = _backend.store
 clear = _backend.clear
+clear_collection = _backend.clear_collection

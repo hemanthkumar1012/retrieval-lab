@@ -69,10 +69,13 @@ def run_config(strategy: str, mode: str, queries, rel, ks=(1, 5, 10), lexical_we
     lat, stage = [], defaultdict(list)
     r = {k: [] for k in ks}
     mrr, ndcg = [], []
+    top_scores = []  # best reranker score per query: would /ask have refused this question?
 
     for qid, text in queries:
         hits, timings = retrieve(text, strategy, mode, k=CHUNKS_PER_QUERY, candidates=100)
         lat.append(timings["total"])
+        if mode == "hybrid_rerank":
+            top_scores.append(hits[0].score if hits else float("-inf"))
         for name, ms in timings.items():
             stage[name].append(ms)
 
@@ -91,6 +94,8 @@ def run_config(strategy: str, mode: str, queries, rel, ks=(1, 5, 10), lexical_we
         "ndcg@10": statistics.mean(ndcg),
         "p50_ms": percentile(lat, 50),
         "p95_ms": percentile(lat, 95),
+        "refused_by_gate": (sum(s < settings.min_rerank_score for s in top_scores) / len(top_scores)
+                            if top_scores else None),
         "stage_p50_ms": {n: percentile(v, 50) for n, v in stage.items() if n != "total"},
     }
     return row
@@ -102,6 +107,8 @@ def main():
     ap.add_argument("--modes", nargs="+", default=list(MODES))
     ap.add_argument("--lexical-weights", nargs="+", type=float, default=[settings.lexical_weight],
                     help="fusion weights for the full-text list; the fused modes run once per weight")
+    ap.add_argument("--lexical-rankers", nargs="+", choices=["bm25", "ts_rank"], default=["bm25"],
+                    help="keyword scoring to compare: real BM25 and the older Postgres ts_rank_cd")
     ap.add_argument("--limit", type=int, default=None, help="only run the first N test queries")
     args = ap.parse_args()
 
@@ -130,16 +137,21 @@ def main():
             retrieve("warmup", args.strategies[0], m, k=5)
 
         rows = []
-        for s in args.strategies:
-            for m in args.modes:
-                for w in args.lexical_weights if m in FUSED_MODES else [None]:
-                    if w is not None:
-                        settings.lexical_weight = w
-                    row = run_config(s, m, queries, rel, lexical_weight=w)
-                    rows.append(row)
-                    tag = f"{m} w={w:g}" if w is not None else m
-                    print(f"  {s:14s} {tag:20s} recall@10={row['recall@10']:.3f} "
-                          f"ndcg@10={row['ndcg@10']:.3f} p50={row['p50_ms']:.0f}ms")
+        plan = [(s, ranker, m, w)
+                for s in args.strategies
+                for i, ranker in enumerate(args.lexical_rankers)
+                for m in args.modes if m != "dense" or i == 0  # dense has no keyword stage to vary
+                for w in (args.lexical_weights if m in FUSED_MODES else [None])]
+        for s, ranker, m, w in plan:
+            settings.lexical_ranker = ranker
+            if w is not None:
+                settings.lexical_weight = w
+            row = run_config(s, m, queries, rel, lexical_weight=w)
+            row["lexical_ranker"] = ranker if m != "dense" else None
+            rows.append(row)
+            tag = (f"{m} w={w:g}" if w is not None else m) + ("" if m == "dense" else f" {ranker}")
+            print(f"  {s:14s} {tag:20s} recall@10={row['recall@10']:.3f} "
+                  f"ndcg@10={row['ndcg@10']:.3f} p50={row['p50_ms']:.0f}ms")
     finally:
         close_pool()
 
@@ -148,16 +160,21 @@ def main():
 
     table = tabulate(
         [
-            [r["strategy"], r["mode"], "" if r["lexical_weight"] is None else f"{r['lexical_weight']:g}",
+            [r["strategy"], r["mode"], r["lexical_ranker"] or "",
+             "" if r["lexical_weight"] is None else f"{r['lexical_weight']:g}",
              f"{r['recall@1']:.3f}", f"{r['recall@5']:.3f}",
              f"{r['recall@10']:.3f}", f"{r['mrr@10']:.3f}", f"{r['ndcg@10']:.3f}",
              f"{r['p50_ms']:.0f}", f"{r['p95_ms']:.0f}"]
             for r in rows
         ],
-        headers=["chunking", "retrieval", "lexical weight", "R@1", "R@5", "R@10", "MRR@10", "nDCG@10",
+        headers=["chunking", "retrieval", "keyword scoring", "lexical weight", "R@1", "R@5", "R@10",
+                 "MRR@10", "nDCG@10",
                  "p50 ms", "p95 ms"],
         tablefmt="github",
     )
+    gate = [r["refused_by_gate"] for r in rows if r["refused_by_gate"] is not None]
+    if gate:
+        table += f"\n\nQuestions the refusal gate would have stopped: at most {max(gate):.1%}."
     (RESULTS / "scifact.md").write_text(table + "\n")
     print("\n" + table)
 

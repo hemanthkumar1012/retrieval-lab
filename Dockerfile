@@ -12,6 +12,7 @@ RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" && chmod -
 COPY app ./app
 COPY bench ./bench
 COPY models ./models
+COPY samples ./samples
 
 # Hosts such as Render, Railway and Fly inject PORT. The proxy flags make the client IP
 # (used by the rate limiter) come from X-Forwarded-For, so only run this behind a proxy.

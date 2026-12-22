@@ -1,4 +1,4 @@
-.PHONY: up down test test-sql smoke lint bench bench-quick cache-bench run
+.PHONY: up down test test-sql smoke lint bench handbook-bench ragas bench-quick cache-bench run
 
 up:
 	docker compose up -d db redis
@@ -26,6 +26,12 @@ bench-quick: up
 
 bench: up
 	python -m bench.run_bench
+
+handbook-bench: up
+	python -m bench.handbook_bench
+
+ragas: up
+	python -m bench.ragas_bench
 
 cache-bench:
 	python -m bench.cache_bench

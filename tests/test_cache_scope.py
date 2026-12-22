@@ -19,7 +19,7 @@ def test_tenants_get_separate_scopes():
 def test_missing_tenant_means_public():
     assert normalise_tenant(None) == DEFAULT_TENANT
     assert normalise_tenant("") == DEFAULT_TENANT
-    assert scope_for("fixed_128", "dense") == "public|fixed_128|dense"
+    assert scope_for("fixed_128", "dense") == "public|scifact|fixed_128|dense"
 
 
 def test_retrieval_config_is_still_part_of_the_scope():

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>retrieval-lab</title>
-<meta name="description" content="Hybrid search over scientific abstracts: pgvector, Postgres full-text, rank fusion and a cross-encoder reranker, with every stage timed and benchmarked.">
+<meta name="description" content="Ask questions over your own documents and get answers with page citations: pgvector, BM25, rank fusion and a cross-encoder reranker, with every stage timed and benchmarked.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='6' width='24' height='5' rx='2.5' fill='%233157e0'/%3E%3Crect x='4' y='14' width='17' height='5' rx='2.5' fill='%23d98a00'/%3E%3Crect x='4' y='22' width='21' height='5' rx='2.5' fill='%23138a5e'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -46,12 +46,35 @@
 <div id="view-search">
   <section class="intro">
    <div class="intro-text">
-    <h1>Ask a question and see how each retriever answers it.</h1>
+    <h1>Ask your documents. See where every answer came from.</h1>
     <p class="lede">
-      This searches 5,183 scientific abstracts (BEIR SciFact) stored in Postgres. Vector search
-      finds passages with similar meaning, full-text search finds the exact words, rank fusion
-      merges both lists, and a cross-encoder reorders the best twenty. Every stage is timed.
+      Vector search finds passages with similar meaning, BM25 finds the exact words, rank fusion
+      merges both lists, and a cross-encoder reorders the best twenty. Answers cite the page or
+      heading they came from, and when the documents do not say, neither does the app.
     </p>
+
+    <fieldset class="corpus" id="corpus">
+      <legend>Search in</legend>
+      <label><input type="radio" name="collection" value="scifact" checked><span><b>Science papers</b><small>5,183 abstracts</small></span></label>
+      <label data-collection="handbook"><input type="radio" name="collection" value="handbook"><span><b>Company handbook</b><small>Sample PDF, Word, HTML</small></span></label>
+      <label data-collection="mine"><input type="radio" name="collection" value="mine"><span><b>Your documents</b><small id="mine-count">Upload and ask</small></span></label>
+    </fieldset>
+
+    <section class="shelf" id="shelf" aria-label="Your documents" hidden>
+      <div class="drop" id="drop">
+        <input class="sr-only" type="file" id="file" multiple accept=".pdf,.docx,.html,.htm,.md,.txt">
+        <label class="pick" for="file">Choose files</label>
+        <span>or drop them here. PDF, Word, HTML, Markdown or text, up to 4 MB each.</span>
+      </div>
+      <form class="page-form" id="page-form">
+        <label class="sr-only" for="page-url">Web page address</label>
+        <input id="page-url" type="url" placeholder="https:// address of a public web page" required>
+        <button type="submit">Add page</button>
+      </form>
+      <p class="shelf-note" id="shelf-status" role="status"></p>
+      <ul class="docs" id="docs"></ul>
+      <p class="shelf-note">No other visitor can search these files, and they are deleted after 24 hours. Passages are sent to the language model to write answers, so please do not upload anything secret.</p>
+    </section>
 
     <form id="ask-form" autocomplete="off">
       <div class="field">
@@ -66,7 +89,7 @@
         <fieldset class="modes">
           <legend class="sr-only">Retrieval mode</legend>
           <label><input type="radio" name="mode" value="dense"><span title="Vector search only (key 1)">Meaning</span></label>
-          <label><input type="radio" name="mode" value="bm25"><span title="Postgres full-text search only (key 2)">Keywords</span></label>
+          <label><input type="radio" name="mode" value="bm25"><span title="BM25 keyword search only (key 2)">Keywords</span></label>
           <label><input type="radio" name="mode" value="hybrid"><span title="Meaning and keywords, merged with reciprocal rank fusion (key 3)">Hybrid</span></label>
           <label><input type="radio" name="mode" value="hybrid_rerank" checked><span title="Hybrid, then a cross-encoder reorders the top twenty (key 4)">Hybrid + rerank</span></label>
         </fieldset>
@@ -82,17 +105,13 @@
     </form>
 
     <div class="chips" id="examples" aria-label="Example questions">
-      <button type="button">Does smoking cause lung cancer?</button>
-      <button type="button">Can aspirin prevent colorectal cancer?</button>
-      <button type="button">How does BRCA1 affect breast cancer risk?</button>
-      <button type="button">Do statins lower cholesterol in children?</button>
     </div>
     <div class="chips history" id="history" aria-label="Recent questions" hidden></div>
    </div>
 
     <ol class="pipeline" aria-label="The four stages of a search">
-      <li style="--c: var(--dense); --i: 0"><b>Vector search</b><span>pgvector HNSW index, cosine similarity on 384-dimension embeddings</span></li>
-      <li style="--c: var(--lexical); --i: 1"><b>Full-text search</b><span>Postgres tsvector with OR-ed terms, ranked by ts_rank_cd</span></li>
+      <li style="--c: var(--dense); --i: 0"><b>Vector search</b><span>pgvector, cosine similarity on 384-dimension embeddings</span></li>
+      <li style="--c: var(--lexical); --i: 1"><b>Keyword search</b><span>BM25 over an inverted index kept in Postgres</span></li>
       <li style="--c: var(--fusion); --i: 2"><b>Rank fusion</b><span>Reciprocal rank fusion merges the two lists by position, not score</span></li>
       <li style="--c: var(--rerank); --i: 3"><b>Rerank</b><span>A cross-encoder rereads the top twenty against the question</span></li>
     </ol>

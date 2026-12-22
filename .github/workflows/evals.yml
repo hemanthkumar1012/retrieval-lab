@@ -1,0 +1,57 @@
+name: evals
+
+# Scores the written answers with Ragas (bench/ragas_bench.py) on the sample handbook.
+# Needs the repo secret GEMINI_API_KEY. Actions tab -> evals -> Run workflow.
+# About 150 model calls, one at a time, so a free key takes 15 minutes or more.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: a current Gemini model your key can use
+        required: true
+      pause:
+        description: seconds between questions (raise it if the key hits its rate limit)
+        default: "12"
+
+jobs:
+  ragas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.0-pg16
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: rag
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://rag:rag@localhost:5432/rag
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-eval.txt
+      - run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/init.sql
+      - name: ragas
+        env:
+          LLM_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_BASE_URL: https://generativelanguage.googleapis.com/v1beta/openai
+          LLM_MODEL: ${{ inputs.model }}
+          LLM_REASONING_EFFORT: low
+          PAUSE: ${{ inputs.pause }}
+        run: python -m bench.ragas_bench --pause "$PAUSE"
+      - run: cat bench/results/ragas.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ragas-results
+          path: bench/results

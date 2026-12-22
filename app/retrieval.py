@@ -6,53 +6,132 @@ from .db import conn
 from .embeddings import embed_query, rerank_scores
 from .fusion import Hit, rrf
 
+DEFAULT_COLLECTION = "scifact"
 
-def dense_search(query: str, strategy: str, k: int) -> list[Hit]:
-    return dense_search_vec(embed_query(query), strategy, k)
+_COLUMNS = "c.id, c.doc_id, c.text, d.title, c.page, c.section"
 
 
-def dense_search_vec(qv, strategy: str, k: int) -> list[Hit]:
-    """Nearest chunks for one chunking strategy.
+def _hit(row) -> Hit:
+    chunk_id, doc_id, text, title, page, section, score = row
+    return Hit(chunk_id, doc_id, text, float(score), title=title, page=page, section=section)
 
-    All strategies share one HNSW index. pgvector applies the `strategy` filter
-    *after* the index scan, so by default a query only sees the ~ef_search nearest
-    chunks across every strategy and the filter then discards most of them: with six
-    strategies a request for 40 chunks returns about 7. Iterative scans (pgvector
-    0.8+) keep walking the index until enough rows survive the filter.
+
+def dense_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+    return dense_search_vec(embed_query(query), strategy, k, collection)
+
+
+def _is_small(c, strategy: str, collection: str) -> bool:
+    limit = settings.exact_scan_below
+    n = c.execute(
+        """SELECT count(*) FROM (
+               SELECT 1 FROM chunks WHERE collection = %s AND strategy = %s LIMIT %s) t""",
+        (collection, strategy, limit),
+    ).fetchone()[0]
+    return n < limit
+
+
+def dense_search_vec(qv, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+    """Nearest chunks for one collection and chunking strategy.
+
+    Everything shares one HNSW index. pgvector applies the filter *after* the index scan,
+    so by default a query only sees the ~ef_search nearest chunks across every strategy and
+    the filter then discards most of them: with six strategies a request for 40 chunks
+    returns about 7. Iterative scans (pgvector 0.8+) keep walking the index until enough
+    rows survive the filter.
+
+    A small collection skips the index: comparing a few hundred vectors exactly is quicker
+    than walking past thousands of rows that belong to someone else, and never misses.
 
     set_config(..., true) is transaction-local, which also works through a
     transaction pooler, unlike a session-level SET.
     """
     with conn() as c:
+        if _is_small(c, strategy, collection):
+            rows = c.execute(
+                f"""WITH own AS MATERIALIZED (
+                       SELECT id, embedding <=> %s AS dist FROM chunks
+                       WHERE collection = %s AND strategy = %s AND embedding IS NOT NULL
+                   ), best AS (SELECT * FROM own ORDER BY dist LIMIT %s)
+                   SELECT {_COLUMNS}, 1 - best.dist
+                   FROM best JOIN chunks c ON c.id = best.id JOIN documents d ON d.id = c.doc_id
+                   ORDER BY best.dist""",
+                (qv, collection, strategy, k),
+            ).fetchall()
+            return [_hit(r) for r in rows]
+
         c.execute(
             "SELECT set_config('hnsw.iterative_scan', 'strict_order', true),"
             " set_config('hnsw.ef_search', %s, true)",
             (str(settings.hnsw_ef_search),),
         )
         rows = c.execute(
-            """SELECT id, doc_id, text, 1 - (embedding <=> %s) AS sim
-               FROM chunks WHERE strategy = %s
-               ORDER BY embedding <=> %s LIMIT %s""",
-            (qv, strategy, qv, k),
+            f"""WITH best AS MATERIALIZED (
+                   SELECT id, embedding <=> %s AS dist FROM chunks
+                   WHERE collection = %s AND strategy = %s
+                   ORDER BY embedding <=> %s LIMIT %s)
+               SELECT {_COLUMNS}, 1 - best.dist
+               FROM best JOIN chunks c ON c.id = best.id JOIN documents d ON d.id = c.doc_id
+               ORDER BY best.dist""",
+            (qv, collection, strategy, qv, k),
         ).fetchall()
-    return [Hit(r[0], r[1], r[2], float(r[3])) for r in rows]
+    return [_hit(r) for r in rows]
 
 
-def lexical_search(query: str, strategy: str, k: int) -> list[Hit]:
+def bm25_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+    """Okapi BM25 over the chunk_terms inverted index.
+
+    For every query term: idf(term) * tf * (k1 + 1) / (tf + k1 * (1 - b + b * len / avg_len)).
+    The idf uses the "+ 1" form, so a term found in most chunks scores near zero, never below.
+    Counts are per collection: a word that is rare in one set of documents may be common in another.
+    """
+    with conn() as c:
+        rows = c.execute(
+            f"""WITH q AS MATERIALIZED (
+                   SELECT DISTINCT lexeme AS term FROM unnest(to_tsvector('english', %(q)s))
+               ), stats AS MATERIALIZED (
+                   SELECT count(*)::float8 AS n, avg(n_terms)::float8 AS avg_len
+                   FROM chunk_lengths WHERE collection = %(col)s AND strategy = %(s)s
+               ), postings AS (
+                   SELECT t.chunk_id, t.tf, t.chunk_len, count(*) OVER (PARTITION BY t.term) AS df
+                   FROM q JOIN chunk_terms t
+                     ON t.collection = %(col)s AND t.strategy = %(s)s AND t.term = q.term
+               ), best AS (
+                   SELECT p.chunk_id,
+                          sum(ln(1 + (stats.n - p.df + 0.5) / (p.df + 0.5))
+                              * p.tf * (%(k1)s + 1)
+                              / (p.tf + %(k1)s * (1 - %(b)s + %(b)s * p.chunk_len / stats.avg_len))) AS score
+                   FROM postings p CROSS JOIN stats
+                   GROUP BY p.chunk_id ORDER BY score DESC, p.chunk_id LIMIT %(k)s
+               )
+               SELECT {_COLUMNS}, best.score
+               FROM best JOIN chunks c ON c.id = best.chunk_id JOIN documents d ON d.id = c.doc_id
+               ORDER BY best.score DESC, c.id""",
+            {"q": query, "col": collection, "s": strategy, "k": k,
+             "k1": settings.bm25_k1, "b": settings.bm25_b},
+        ).fetchall()
+    return [_hit(r) for r in rows]
+
+
+def ts_rank_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
     # plainto_tsquery ANDs every term, which kills recall on natural-language
     # questions. Swap the operator to OR and let ts_rank_cd sort it out.
     with conn() as c:
         rows = c.execute(
-            """WITH q AS (
+            f"""WITH q AS (
                    SELECT replace(plainto_tsquery('english', %s)::text, '&', '|')::tsquery AS tq
                )
-               SELECT id, doc_id, text, ts_rank_cd(tsv, q.tq, 32) AS rank
-               FROM chunks, q
-               WHERE strategy = %s AND tsv @@ q.tq
+               SELECT {_COLUMNS}, ts_rank_cd(c.tsv, q.tq, 32) AS rank
+               FROM q, chunks c JOIN documents d ON d.id = c.doc_id
+               WHERE c.collection = %s AND c.strategy = %s AND c.tsv @@ q.tq
                ORDER BY rank DESC LIMIT %s""",
-            (query, strategy, k),
+            (query, collection, strategy, k),
         ).fetchall()
-    return [Hit(r[0], r[1], r[2], float(r[3])) for r in rows]
+    return [_hit(r) for r in rows]
+
+
+def lexical_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+    search = ts_rank_search if settings.lexical_ranker == "ts_rank" else bm25_search
+    return search(query, strategy, k, collection)
 
 
 def rerank(query: str, hits: list[Hit], top_n: int) -> list[Hit]:
@@ -78,9 +157,10 @@ def retrieve(
     candidates: int = 50,
     rerank_depth: int = 20,
     qvec=None,
+    collection: str = DEFAULT_COLLECTION,
 ) -> tuple[list[Hit], dict]:
     """Returns (hits, timings_ms). Timings are per stage so the benchmark can
-    show where the latency goes. In the hybrid modes the vector and full-text
+    show where the latency goes. In the hybrid modes the vector and keyword
     searches run at the same time, so "total" is shorter than the stages added up.
 
     Pass `qvec` when the caller has already embedded the query (the cache lookup
@@ -97,17 +177,17 @@ def retrieve(
         return now
 
     if mode == "dense":
-        hits = dense_search_vec(embed_query(query) if qvec is None else qvec, strategy, k)
+        hits = dense_search_vec(embed_query(query) if qvec is None else qvec, strategy, k, collection)
         lap("dense", t0)
     elif mode == "bm25":
-        hits = lexical_search(query, strategy, k)
+        hits = lexical_search(query, strategy, k, collection)
         lap("lexical", t0)
     else:
         if qvec is None:
             qvec = embed_query(query)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            lexical_job = pool.submit(_timed, lexical_search, query, strategy, candidates)
-            d, t["dense"] = _timed(dense_search_vec, qvec, strategy, candidates)
+            lexical_job = pool.submit(_timed, lexical_search, query, strategy, candidates, collection)
+            d, t["dense"] = _timed(dense_search_vec, qvec, strategy, candidates, collection)
             lex, t["lexical"] = lexical_job.result()
         s = time.perf_counter()
         fused = rrf({"dense": d, "lexical": lex}, weights={"lexical": settings.lexical_weight})

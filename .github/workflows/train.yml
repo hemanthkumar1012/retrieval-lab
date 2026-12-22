@@ -5,13 +5,10 @@ name: train
 # Actions tab -> train -> Run workflow. Free on a public repo, no keys needed. The model is an artifact of
 # the run and is not committed: see docs/embedding-model.md for why.
 on:
-  workflow_dispatch:
-    inputs:
-      epochs:
-        default: "3"
-      seed:
-        default: "17"
-
+  push:
+    branches: [ci-train]
+permissions:
+  contents: read
 jobs:
   train:
     runs-on: ubuntu-latest
@@ -53,9 +50,29 @@ jobs:
           docker compose cp api:/srv/bench/results/. results/
           cp quality_original.md train/runs/*.json results/
           cat results/compare_*.md results/beir_*.md >> "$GITHUB_STEP_SUMMARY"
+          cat train/runs/*.json results/compare_*.md results/beir_*.md quality_original.md results/quality_hybrid_rerank.md
+          for m in recall10 mrr10; do for d in scifact nfcorpus; do docker compose exec -T api python -m bench.compare_models $d bge-small-scifact --metric $m; done; done
       - uses: actions/upload-artifact@v4
         with:
           name: bge-small-scifact
           path: |
             results
             models/bge-small-scifact
+
+  try:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q --extra-index-url https://download.pytorch.org/whl/cpu -r train/requirements.txt
+      - run: python -m train.train_embedder --epochs 1 --steps 2
+  fiqa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env && docker compose up -d --build
+      - run: docker compose exec -T api python -m bench.beir_bench nfcorpus --hnsw --modes dense
+      - run: docker compose exec -T api python -m bench.beir_bench fiqa --hnsw

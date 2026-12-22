@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -99,6 +100,11 @@ class Settings(BaseSettings):
     admin_token: str = ""
     rate_limit_per_minute: int = 30  # per client IP on /search and /ask; 0 disables
     cors_origins: str = ""  # comma-separated; only needed if a separate frontend calls the API
+
+    @field_validator("embed_model")
+    @classmethod
+    def _empty_means_default(cls, value: str) -> str:
+        return value or cls.model_fields["embed_model"].default
 
 
 settings = Settings()

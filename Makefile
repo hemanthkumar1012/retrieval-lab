@@ -1,4 +1,4 @@
-.PHONY: up down test test-sql smoke lint bench handbook-bench adaptive-bench ragas bench-quick cache-bench run
+.PHONY: up down test test-sql smoke lint bench handbook-bench adaptive-bench quality-bench chunking-bench load-bench train ragas bench-quick cache-bench run
 
 up:
 	docker compose up -d db redis
@@ -32,6 +32,19 @@ handbook-bench: up
 
 adaptive-bench: up
 	python -m bench.adaptive_bench
+
+quality-bench: up
+	python -m bench.quality_bench
+	python -m bench.claims_bench
+
+chunking-bench: up
+	python -m bench.chunking_bench
+
+load-bench:
+	python -m bench.load_bench http://localhost:8000 --ask
+
+train:
+	python -m train.train_embedder
 
 ragas: up
 	python -m bench.ragas_bench

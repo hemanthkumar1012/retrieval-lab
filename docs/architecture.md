@@ -81,11 +81,26 @@ prompt also gives the model an exact sentence to refuse with. Refusals are never
 
 **Skipping the reranker without skipping the check.** The refusal gate needs a cross-encoder score, so
 an adaptive mode that merely returned the hybrid order would switch refusals off. Confident routes
-therefore score three passages. Those scores may only approve: a low one triggers the normal full
+therefore look at both kinds of evidence: a passage that is close in meaning is enough, and
+otherwise three passages are scored. Those scores may only approve: a low one triggers the normal full
 rerank, which decides exactly as `hybrid_rerank` does. If scoring fails or runs out of time, the evidence
 is `unchecked` and the app refuses. Adaptive answers have their own cache scope, which includes a hash
 of the thresholds. The time budget is checked before scoring starts, because a running ONNX call
 cannot be interrupted.
+
+**Checking an answer sentence by sentence (optional).** With `VERIFY_CLAIMS=true` the answer is buffered, because a
+sentence that has been streamed cannot be taken back. Plain rules then compare each sentence with the passages it
+cites: numbers, words, and whether the citation exists. They were chosen over a second model call because they
+are free, repeatable and quick, and their blind spot (meaning) is documented in [evaluation.md](evaluation.md).
+
+**Small passages to search, larger ones to read.** `parent_child` stores the surrounding 512 tokens next to each
+128-token chunk in `chunks.parent`. Search and citations use the small one, the prompt gets the large one, once
+even if several of its children were found.
+
+**One index per embedding model.** Vectors of two models cannot be compared. Another model's chunks are stored under
+`strategy@model`, so both indexes exist side by side and `EMBED_MODEL` switches the query model and the index in one
+step, and back. Replacing a document removes its chunks from the other indexes, since missing is better than
+outdated.
 
 **Fetching pages safely.** `app/fetch.py` opens addresses that visitors type, so it only connects to
 public IPv4 addresses on ports 80 and 443. It connects to the address it checked instead of
@@ -139,5 +154,7 @@ breakdown so regressions can be pinned to a stage.
 - The rate limiter is a fixed window per client IP and fails open if the cache database is down.
 - On a serverless host the first request after idle pays for loading the models.
 - Scanned PDFs have no text layer and are rejected. Multi-column PDFs can come out in the wrong order.
-- The refusal thresholds were chosen on fewer than 150 hand-written questions.
+- The refusal thresholds were chosen on fewer than 150 hand-written questions, and they belong to the
+  default embedding model. Another model needs its own.
+- The claim checks cannot see a reversed meaning.
 - Uploads are embedded inside the request, so one document is limited to 250 chunks.

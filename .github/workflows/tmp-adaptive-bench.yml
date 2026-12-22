@@ -1,0 +1,18 @@
+name: tmp-adaptive-bench
+# temporary branch: runs the SciFact comparison for adaptive-retrieval. Never merged.
+on:
+  push:
+    branches: [ci-adaptive-bench]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env && docker compose up -d --build
+      - name: SciFact, all 300 test queries
+        run: |
+          docker compose exec -T api python -m bench.adaptive_bench
+          docker compose exec -T api python -m bench.adaptive_bench --scifact

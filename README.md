@@ -161,10 +161,23 @@ was also used to choose the threshold, so take these as a sanity check, not a sc
 
 ### Answer quality
 
-`bench/ragas_bench.py` scores the written answers with [Ragas](https://docs.ragas.io): faithfulness (is
-every claim supported by the passages?) and answer relevancy, plus how often the model refuses when it
-should. It needs a Gemini key, so it runs from the **evals** workflow with a `GEMINI_API_KEY` repo
-secret. No scores are published here until that has run.
+`bench/ragas_bench.py` sends the same 48 questions through the whole pipeline and scores the written
+answers with [Ragas](https://docs.ragas.io). Run by the **evals** workflow with
+`gemini-3.5-flash-lite`, 22 December 2026:
+
+| measure | result |
+|---|---|
+| faithfulness (are the claims supported by the passages?), 32 answers | 0.990 |
+| answer relevancy (does it answer the question?) | 0.885 |
+| answerable questions wrongly refused | 0 of 32 |
+| unanswerable questions refused | 16 of 16 |
+| of those, stopped before calling the model | 9 |
+
+31 of the 32 answers scored 1.0 for faithfulness. The other, on who approves a Rs. 25,000 refund,
+scored 0.67. Read these with care: the set is small and written for this demo, and the same model
+wrote and judged the answers, so it may go easy on itself. Set `JUDGE_MODEL` to use another judge.
+
+To run it, add a `GEMINI_API_KEY` repo secret and start the workflow (about 25 minutes).
 
 ## Semantic cache
 

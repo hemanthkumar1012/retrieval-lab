@@ -196,6 +196,16 @@
   </section>
 
   <section class="card">
+    <div class="card-head"><h2>Are the written answers true?</h2></div>
+    <p class="lede small">48 handbook questions went through the whole pipeline, and Ragas scored the answers. Gemini 3.5 Flash-Lite both wrote and judged them, on a small set made for this demo, so treat this as a check and not a contest score.</p>
+    <div class="facts">
+      <div><b>0.990</b><span>faithfulness: the share of claims in an answer that the passages support (32 answers)</span></div>
+      <div><b>0.885</b><span>answer relevancy: how closely the answer matches the question</span></div>
+      <div><b>16 / 16</b><span>unanswerable questions refused, with no answerable question refused</span></div>
+    </div>
+  </section>
+
+  <section class="card">
     <div class="card-head"><h2>Choosing the semantic cache threshold</h2></div>
     <p class="lede small">A cached answer is reused when a new question is this similar to an old one. Too low and different questions get the wrong answer. Too high and nothing ever hits. Drag to see the trade-off.</p>
     <div class="chart" id="cache-chart"></div>

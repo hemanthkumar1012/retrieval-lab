@@ -2,16 +2,37 @@
 
 [![ci](https://github.com/hemanthkumar1012/retrieval-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/hemanthkumar1012/retrieval-lab/actions/workflows/ci.yml)
 
-A retrieval-augmented generation service where the retrieval side is measured, not assumed.
-Hybrid search over Postgres (pgvector + full-text), cross-encoder reranking, a semantic
-cache, and streamed answers over SSE. Benchmark scripts compare chunking strategies and
-retrieval modes on BEIR SciFact and help pick a safe cache threshold.
+Ask questions over your own documents and get answers that cite the page they came from. Hybrid
+search in plain Postgres (pgvector + BM25), cross-encoder reranking, a semantic cache and answers
+streamed over SSE. Every retrieval choice is measured, and the app says so when the documents do
+not hold the answer.
 
-**Live demo: https://retrieval-lab1.vercel.app** (5,183 SciFact abstracts). Ask a question, watch
-each stage's time, then open *Compare modes* to see how meaning search, keyword search, fusion
-and reranking order the same results. The *Benchmarks* page charts the measured results below,
-including a draggable view of the semantic cache trade-off. Questions have shareable links
-(`/?q=...&mode=hybrid`), and keys `/` and `1` to `4` focus the search box and pick a mode.
+**Live demo: https://retrieval-lab1.vercel.app**
+
+Search in one of three places:
+
+- **Your documents:** upload PDF, Word, HTML, Markdown or text files, or add a public web page. They
+  go into a private workspace that is deleted after 24 hours. No login.
+- **Company handbook:** a sample set of four files (PDF, Word, HTML, Markdown) from an invented company.
+- **Science papers:** 5,183 abstracts from BEIR SciFact, the set used for the benchmark.
+
+Watch each stage's time, then open *Compare modes* to see how meaning search, keyword search, fusion
+and reranking order the same results. The *Benchmarks* page charts the measured results below.
+Questions about the public sets have shareable links (`/?q=...&mode=hybrid`), and keys `/` and `1` to
+`4` focus the search box and pick a mode.
+
+## What the measurements changed
+
+| | before | after |
+|---|---|---|
+| keyword search, nDCG@10 on SciFact | 0.421 | **0.694** |
+| keyword search, median time | 54 ms | **6 ms** |
+| hybrid search at equal weights, nDCG@10 | 0.627 | **0.711** |
+
+The benchmark showed that Postgres `ts_rank_cd` was a weak keyword ranker, bad enough to pull hybrid
+search below vector search alone. Replacing it with real BM25, written as one SQL query over a small
+inverted index, fixed that. Both versions ran on the same machine in the same run.
+
 
 **Web search:** tick *Also search the web* to combine the knowledge base with live web results. The
 model writes one cited summary and says where the two disagree. It uses Tavily when `TAVILY_API_KEY`
@@ -31,10 +52,16 @@ the API, no build step. It is a few small ES modules (`app/static/*.js`) and han
 ## How retrieval works
 
 1. **Dense**: `bge-small-en-v1.5` embeddings (int8 ONNX), cosine distance through an HNSW index.
-2. **Lexical**: Postgres full-text search, query terms OR-ed together and ranked with
-   `ts_rank_cd`. This is BM25-like but not literally BM25 (no IDF term in `ts_rank_cd`).
-3. **Fusion**: reciprocal rank fusion over the two candidate lists (k=60).
+2. **Keywords**: BM25 (k1 = 1.2, b = 0.75) in plain SQL. A trigger keeps an inverted index in
+   `chunk_terms`, so it needs no Postgres extension and runs on Supabase's free plan.
+3. **Fusion**: reciprocal rank fusion over the two candidate lists (k=60, equal weights).
 4. **Rerank**: `ms-marco-MiniLM-L-6-v2` cross-encoder (int8 ONNX) over the fused top 20.
+5. **Refuse or answer**: if the best passage scores below `MIN_RERANK_SCORE`, the app says it could
+   not find the answer and never calls the model. Otherwise the model answers from the passages, with
+   an exact sentence to use when they do not help.
+
+Uploaded files are split by page (PDF) or heading (Word, HTML, Markdown), and chunks never cross one,
+so every citation points at a single place.
 
 Chunking strategies (`fixed_128/256/512`, `sentence_256`, `recursive_256/512`) are stored
 side by side in the `chunks` table, keyed by a `strategy` column, so they can be compared
@@ -47,10 +74,10 @@ cp .env.example .env          # set LLM_API_KEY if you want generated answers
 make up                       # postgres + redis
 pip install -r requirements.txt
 make bench-quick              # ~100 queries, two chunking strategies
+python -m app.load_samples    # the sample handbook
 ```
 
-Then run the API and open http://localhost:8000 for a small streaming demo page
-(ingest a corpus first with `python -m app.ingest docs.jsonl`, or run the benchmark, which ingests SciFact):
+Then run the API and open http://localhost:8000:
 
 ```bash
 make run
@@ -82,57 +109,62 @@ reranks the top 40 fused chunks here while the API reranks 20, so its latency is
 
 ### Results
 
-BEIR SciFact test, all 300 queries, int8 ONNX models, run by the **bench** workflow on a GitHub
-runner (two shared CPU cores, so treat latency as an upper bound; the database was local to it).
-Equal fusion weights, before any tuning:
+BEIR SciFact test, all 300 queries, `recursive_256` chunks, int8 ONNX models, on a GitHub runner (two
+shared CPU cores, so treat latency as an upper bound; the database was local to it). Run to run the
+numbers move by about 0.005.
 
-| chunking | retrieval | R@1 | R@5 | R@10 | MRR@10 | nDCG@10 | p50 ms | p95 ms |
-|---|---|---|---|---|---|---|---|---|
-| recursive_256 | dense | 0.570 | 0.737 | 0.803 | 0.669 | 0.695 | 6 | 8 |
-| recursive_256 | bm25 | 0.273 | 0.495 | 0.582 | 0.379 | 0.426 | 53 | 140 |
-| recursive_256 | hybrid | 0.464 | 0.700 | 0.751 | 0.582 | 0.617 | 60 | 151 |
-| recursive_256 | hybrid_rerank | 0.573 | 0.776 | 0.828 | 0.676 | 0.707 | 778 | 1012 |
-| fixed_256 | dense | 0.579 | 0.751 | 0.805 | 0.678 | 0.702 | 6 | 8 |
-| fixed_256 | bm25 | 0.268 | 0.511 | 0.579 | 0.378 | 0.424 | 49 | 137 |
-| fixed_256 | hybrid | 0.483 | 0.705 | 0.759 | 0.598 | 0.631 | 60 | 151 |
-| fixed_256 | hybrid_rerank | 0.553 | 0.765 | 0.825 | 0.663 | 0.698 | 885 | 1175 |
-| sentence_256 | dense | 0.547 | 0.747 | 0.808 | 0.656 | 0.687 | 6 | 8 |
-| sentence_256 | bm25 | 0.293 | 0.509 | 0.584 | 0.396 | 0.438 | 56 | 145 |
-| sentence_256 | hybrid | 0.487 | 0.683 | 0.755 | 0.593 | 0.626 | 67 | 157 |
-| sentence_256 | hybrid_rerank | 0.565 | 0.769 | 0.825 | 0.674 | 0.704 | 883 | 1292 |
-
-Then a second run swept the weight of the full-text list in rank fusion (`recursive_256`,
-the vector list always has weight 1). Dense and bm25 rows are repeated for reference; run to run
-the numbers move by about 0.005.
-
-| retrieval | lexical weight | R@1 | R@5 | R@10 | MRR@10 | nDCG@10 | p50 ms |
-|---|---|---|---|---|---|---|---|
-| dense | | 0.571 | 0.745 | 0.816 | 0.672 | 0.700 | 10 |
-| bm25 | | 0.273 | 0.495 | 0.582 | 0.379 | 0.426 | 60 |
-| hybrid | 1 | 0.474 | 0.713 | 0.757 | 0.593 | 0.627 | 85 |
-| hybrid | 0.5 | 0.507 | 0.730 | 0.779 | 0.626 | 0.656 | 86 |
-| hybrid | 0.25 | 0.528 | 0.743 | 0.805 | 0.644 | 0.678 | 87 |
-| hybrid | 0.1 | 0.576 | 0.762 | 0.818 | 0.677 | 0.705 | 86 |
-| hybrid_rerank | 1 | 0.567 | 0.771 | 0.826 | 0.670 | 0.703 | 1407 |
-| hybrid_rerank | 0.5 | 0.570 | 0.766 | 0.816 | 0.665 | 0.698 | 1385 |
-| hybrid_rerank | 0.25 | 0.567 | 0.760 | 0.817 | 0.664 | 0.697 | 1387 |
-| hybrid_rerank | 0.1 | 0.573 | 0.755 | 0.816 | 0.668 | 0.700 | 1398 |
+| retrieval | keyword scoring | keyword weight | R@1 | R@5 | R@10 | MRR@10 | nDCG@10 | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|
+| dense | | | 0.566 | 0.744 | 0.810 | 0.670 | 0.697 | 7 | 8 |
+| keywords | ts_rank_cd | | 0.267 | 0.498 | 0.579 | 0.373 | 0.421 | 54 | 140 |
+| keywords | **BM25** | | 0.560 | 0.755 | 0.815 | 0.660 | **0.694** | 6 | 10 |
+| hybrid | ts_rank_cd | 1 | 0.477 | 0.705 | 0.758 | 0.591 | 0.627 | 62 | 147 |
+| hybrid | ts_rank_cd | 0.1 | 0.577 | 0.755 | 0.813 | 0.678 | 0.704 | 62 | 143 |
+| hybrid | **BM25** | 1 | 0.574 | 0.771 | 0.830 | 0.679 | **0.711** | 12 | 19 |
+| hybrid | BM25 | 0.5 | 0.571 | 0.773 | 0.820 | 0.678 | 0.708 | 12 | 17 |
+| hybrid | BM25 | 0.25 | 0.572 | 0.766 | 0.828 | 0.676 | 0.708 | 12 | 18 |
+| hybrid | BM25 | 0.1 | 0.584 | 0.755 | 0.825 | 0.683 | 0.712 | 12 | 18 |
+| hybrid + rerank | BM25 | 1 | 0.567 | 0.781 | 0.833 | 0.673 | 0.706 | 705 | 803 |
+| hybrid + rerank | BM25 | 0.1 | 0.570 | 0.765 | 0.814 | 0.668 | 0.699 | 708 | 818 |
 
 What this says:
 
-- **Vector search is the strong retriever here.** nDCG@10 is about 0.70 with the int8 model, close to
-  the published figure for the full-precision bge-small on SciFact, so quantisation costs little.
-- **The Postgres full-text stage is weak** (nDCG 0.43). `ts_rank_cd` has no inverse document
-  frequency, so common words count as much as rare ones. Real BM25 scores around 0.67 on this
-  dataset. With equal weights it drags fusion below vector search alone (0.627 against 0.700).
-- **Turning its weight down fixes that, but it never beats vectors by much.** At 0.1 hybrid reaches
-  0.705, a tie with dense within run-to-run noise, so the default is `LEXICAL_WEIGHT=0.1`. In
-  practice the full-text list now acts as a tie-breaker. A real BM25 stage is the next thing to try.
-- **The reranker helps recall, not ranking quality.** It lifts recall@5 from 0.745 to 0.77 (about
-  two points) and leaves nDCG@10 flat at about 0.70, for 1 to 1.4 seconds on two shared cores. It also
-  makes the fusion weight irrelevant, because it reorders the top candidates anyway. Whether that is
-  worth the latency depends on the use. On this dataset it is a small gain.
-- Chunking strategy matters much less than the retrieval mode.
+- **BM25 is as good as the vectors here.** The missing piece in `ts_rank_cd` was inverse document
+  frequency, which makes rare words count more than common ones.
+- **Hybrid is a small step above either one alone** (0.711 against 0.697 and 0.694). With two good
+  lists the fusion weight stops mattering, so both count equally.
+- **On SciFact the reranker does not improve the ranking** and costs about 0.7 s. It stays the
+  default for two reasons below: it does help on ordinary documents, and its score is what lets the
+  app refuse. Pick *Hybrid* for speed.
+- Chunking strategy mattered much less than the retrieval mode (nDCG@10 between 0.687 and 0.702 for
+  three strategies with vector search).
+
+The cost of BM25 is disk: the inverted index for SciFact takes 107 MB next to 58 MB for the chunks.
+
+### The sample handbook
+
+`make handbook-bench` asks 48 hand-written questions (`samples/questions.jsonl`). 32 have an answer at
+one known page or heading, 16 have none.
+
+| retrieval | right place first | in top 3 |
+|---|---|---|
+| dense | 91% | 97% |
+| keywords, ts_rank_cd (many tied scores, so it depends on their order) | 75 to 81% | 94% |
+| keywords, BM25 | 88% | 97% |
+| hybrid | 88% | 97% |
+| hybrid + rerank | **97%** | **100%** |
+
+The refusal threshold (-8) wrongly stops none of these 32 questions and none of the 300 SciFact
+queries. It stops 9 of the 16 unanswerable ones before any model call. The other 7 sound like the
+handbook ("What is the hotel limit in Singapore?") and are left to the prompt. The set is small and
+was also used to choose the threshold, so take these as a sanity check, not a score.
+
+### Answer quality
+
+`bench/ragas_bench.py` scores the written answers with [Ragas](https://docs.ragas.io): faithfulness (is
+every claim supported by the passages?) and answer relevancy, plus how often the model refuses when it
+should. It needs a Gemini key, so it runs from the **evals** workflow with a `GEMINI_API_KEY` repo
+secret. No scores are published here until that has run.
 
 ## Semantic cache
 
@@ -162,8 +194,8 @@ make lint
 make test
 ```
 
-Unit tests cover rank fusion, the evaluation metrics, the chunkers, the rate limiter and the
-dependency lists, and need no database. `make smoke` ingests three documents into a running API and checks every
+Unit tests cover parsing, page fetching, rank fusion, refusals, the evaluation metrics, the chunkers,
+the rate limiter and the dependency lists, and need no database. `make smoke` ingests three documents into a running API and checks every
 retrieval mode and the streaming endpoint (it adds three `smoke-*` documents to the
 `fixed_128` strategy). `make test-sql` runs the retrieval SQL against a real pgvector (CI does the
 same in a service container). CI runs lint, unit tests, the SQL tests, and the smoke test against
@@ -179,13 +211,14 @@ you get, so batch changes into fewer pushes.
 ## Layout
 
 ```
-app/        service: chunking, embeddings, fusion, retrieval, cache, llm, api
+app/        service: parsing, chunking, embeddings, fusion, retrieval, documents, cache, llm, api
 app/static/ the web page (index.html, styles.css, app.js)
 models/     int8 ONNX embedder and reranker, plus the parity report
-bench/      metrics, retrieval benchmark, cache threshold benchmark, SciFact loader
+bench/      retrieval, handbook, Ragas and cache benchmarks, metrics, SciFact loader
+samples/    the sample handbook and its questions
 scripts/    model export, smoke test
 tests/      unit and SQL tests
-sql/        schema
+sql/        schema and migrations
 docs/       architecture notes, deploy guide
 ```
 

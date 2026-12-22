@@ -165,15 +165,34 @@
       <div class="switch" id="metric-switch" role="group" aria-label="Metric"></div>
     </div>
     <ol class="bars" id="mode-bars"></ol>
-    <p class="note">Vector search is the strong retriever. The Postgres full-text stage is much weaker on its own, and the reranker adds recall rather than ranking quality. The column on the right is median latency.</p>
+    <p class="note">The first version ranked keywords with Postgres <code>ts_rank_cd</code>, which treats rare and common words alike. Replacing it with real BM25 took keyword search from 0.421 to 0.694, level with vector search, and made it faster. The column on the right is median latency.</p>
   </section>
 
   <section class="card">
-    <div class="card-head"><h2>Turning down the full-text list</h2></div>
-    <p class="lede small">With equal weights, fusing in the weak full-text list pulls hybrid search below vector search alone. Lowering its weight recovers that, so the demo runs at 0.1. The reranker makes the weight irrelevant.</p>
+    <div class="card-head"><h2>Fixing a weak retriever beats turning it down</h2></div>
+    <p class="lede small">With the old keyword ranking, hybrid search was worse than vector search alone unless the keyword list was turned down to 0.1. With BM25 the weight hardly matters, so both lists now count equally.</p>
     <div class="chart" id="weight-chart"></div>
     <ul class="legend" id="weight-legend"></ul>
     <p class="readout" id="weight-readout" aria-live="polite"></p>
+  </section>
+
+  <section class="duo">
+    <div class="card">
+      <div class="card-head"><h2>Finding the right page</h2></div>
+      <p class="lede small">32 questions about the sample handbook, each with one page or heading that answers it. A small set, so one question is worth 3 points.</p>
+      <table class="mini">
+        <thead><tr><td></td><th scope="col">Ranked first</th><th scope="col">In top 3</th></tr></thead>
+        <tbody id="handbook-rows"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Knowing when to say no</h2></div>
+      <p class="lede small">Questions are refused when even the best passage scores too low with the reranker, before the language model is called.</p>
+      <div class="facts">
+        <div><b>0</b><span>of 332 answerable questions wrongly stopped (300 SciFact, 32 handbook)</span></div>
+        <div><b>9 / 16</b><span>unanswerable questions stopped. The rest sound like the handbook and are left to the model to refuse</span></div>
+      </div>
+    </div>
   </section>
 
   <section class="card">
@@ -193,7 +212,7 @@
     </div>
     <div class="card">
       <div class="card-head"><h2>Chunking barely matters</h2></div>
-      <p class="lede small">nDCG@10 for three ways of cutting abstracts into passages. The differences are about the size of run-to-run noise.</p>
+      <p class="lede small">nDCG@10 for three ways of cutting abstracts into passages. Measured before BM25 was added. The differences are about the size of run-to-run noise.</p>
       <table class="mini">
         <thead><tr><td></td><th scope="col">Vector</th><th scope="col">Rerank</th></tr></thead>
         <tbody id="chunking"></tbody>

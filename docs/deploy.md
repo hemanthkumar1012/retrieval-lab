@@ -23,9 +23,13 @@ limiter use Postgres, so there is nothing else to host.
    Vercel. The direct connection is IPv6-only, which GitHub runners and many hosts cannot reach.
    The app disables prepared statements, so both poolers work.
 
+Upgrading a database from before document upload existed? Run
+`sql/migrations/002_documents_and_bm25.sql` in the SQL editor once, **before** deploying the new
+version. It only adds columns and tables, and the previous version keeps working on it.
+
 ## 2. Load data
 
-The **load-data** workflow loads the SciFact corpus with one chunking strategy:
+The **load-data** workflow loads the SciFact corpus with one chunking strategy, and the sample handbook:
 
 1. Repo **Settings → Secrets and variables → Actions → New repository secret**: name
    `DATABASE_URL`, value the session pooler string with your password filled in.
@@ -48,6 +52,7 @@ POST them to `/ingest` with the `X-Admin-Token` header, or run `python -m app.in
 | `ADMIN_TOKEN` | long random string, required on `/ingest` and `DELETE /cache` |
 | `DB_POOL_MAX` | `3`, every function instance opens its own pool |
 | `RATE_LIMIT_PER_MINUTE` | `30` (per IP, on `/search` and `/ask`) |
+| `UPLOADS_ENABLED` | `false` hides visitor uploads. On by default, limited per IP and deleted after 24 hours |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | your provider. Leave the key empty for retrieval-only |
 
 Leave `REDIS_URL` unset. That is what switches the cache and the rate limiter to Postgres.

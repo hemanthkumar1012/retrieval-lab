@@ -39,8 +39,9 @@ class Settings(BaseSettings):
     bm25_k1: float = 1.2
     bm25_b: float = 0.75
 
-    # weight of the keyword list in rank fusion (the vector list is 1.0), see README, Results
-    lexical_weight: float = 0.1
+    # weight of the keyword list in rank fusion (the vector list is 1.0). With BM25 every weight from
+    # 0.1 to 1 scores the same on SciFact, so both lists count equally. ts_rank needs about 0.1.
+    lexical_weight: float = 1.0
 
     # HNSW candidate list size per scan batch (pgvector hnsw.ef_search)
     hnsw_ef_search: int = 100

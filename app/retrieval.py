@@ -123,7 +123,7 @@ def ts_rank_search(query: str, strategy: str, k: int, collection: str = DEFAULT_
                SELECT {_COLUMNS}, ts_rank_cd(c.tsv, q.tq, 32) AS rank
                FROM q, chunks c JOIN documents d ON d.id = c.doc_id
                WHERE c.collection = %s AND c.strategy = %s AND c.tsv @@ q.tq
-               ORDER BY rank DESC LIMIT %s""",
+               ORDER BY rank DESC, c.id LIMIT %s""",
             (query, collection, strategy, k),
         ).fetchall()
     return [_hit(r) for r in rows]

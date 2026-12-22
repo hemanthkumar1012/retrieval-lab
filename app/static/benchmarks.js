@@ -2,7 +2,7 @@
 // Everything is plain SVG and CSS, so there is no chart library to load.
 
 import { $, el, reducedMotion, svgEl } from "./dom.js";
-import { CACHE, CACHE_DEFAULT, CHUNKING, DENSE_NDCG, METRICS, MODES, PARITY, RUN_NOTE, WEIGHT_SWEEP } from "./data.js";
+import { CACHE, CACHE_DEFAULT, CHUNKING, DENSE_NDCG, HANDBOOK, METRICS, MODES, PARITY, RUN_NOTE, WEIGHT_SWEEP } from "./data.js";
 
 const fmt3 = (v) => v.toFixed(3);
 let drawn = false;
@@ -94,11 +94,11 @@ function renderWeightChart() {
   const xs = WEIGHT_SWEEP.map((_, i) => PAD.left + (plotW * i) / (WEIGHT_SWEEP.length - 1));
   const y = scale([0.6, 0.72], [PAD.top + plotH, PAD.top]);
   const series = [
-    { key: "hybrid", label: "Hybrid", color: "var(--fusion)" },
-    { key: "rerank", label: "Hybrid + rerank", color: "var(--rerank)" },
+    { key: "bm25", label: "Hybrid with BM25", color: "var(--fusion)" },
+    { key: "before", label: "Hybrid with the old keyword ranking", color: "var(--lexical)" },
   ];
 
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-labelledby": "weight-title" }, svgEl("title", { id: "weight-title" }, "nDCG@10 against the weight of the full-text list"));
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-labelledby": "weight-title" }, svgEl("title", { id: "weight-title" }, "nDCG@10 against the weight of the keyword list"));
   svg.append(grid(y, [0.6, 0.64, 0.68, 0.72], (t) => t.toFixed(2)));
 
   svg.append(svgEl("line", { class: "baseline", x1: PAD.left, x2: W - PAD.right, y1: y(DENSE_NDCG), y2: y(DENSE_NDCG) }));
@@ -112,13 +112,13 @@ function renderWeightChart() {
   });
 
   WEIGHT_SWEEP.forEach((row, i) => svg.append(svgEl("text", { class: "axis-label", x: xs[i], y: H - 16, "text-anchor": "middle" }, String(row.weight))));
-  svg.append(svgEl("text", { class: "axis-title", x: PAD.left + plotW / 2, y: H - 1, "text-anchor": "middle" }, "weight of the full-text list in rank fusion"));
+  svg.append(svgEl("text", { class: "axis-title", x: PAD.left + plotW / 2, y: H - 1, "text-anchor": "middle" }, "weight of the keyword list in rank fusion"));
 
   // a hover band per weight, so the readout works with mouse, touch and keyboard focus
   const readout = $("weight-readout");
   const show = (i) => {
     const row = WEIGHT_SWEEP[i];
-    readout.textContent = `Weight ${row.weight}: hybrid ${fmt3(row.hybrid)}, hybrid + rerank ${fmt3(row.rerank)}, vector search alone ${fmt3(DENSE_NDCG)}.`;
+    readout.textContent = `Weight ${row.weight}: ${fmt3(row.bm25)} with BM25, ${fmt3(row.before)} with the old ranking, vector search alone ${fmt3(DENSE_NDCG)}.`;
   };
   WEIGHT_SWEEP.forEach((_, i) => {
     const band = svgEl("rect", { class: "hit", x: xs[i] - plotW / 6, y: PAD.top, width: plotW / 3, height: plotH, tabindex: "0", "aria-label": `Weight ${WEIGHT_SWEEP[i].weight}` });
@@ -126,7 +126,7 @@ function renderWeightChart() {
     band.addEventListener("focus", () => show(i));
     svg.append(band);
   });
-  show(WEIGHT_SWEEP.length - 1);
+  show(0);
 
   $("weight-chart").replaceChildren(svg);
   $("weight-legend").replaceChildren(
@@ -195,6 +195,9 @@ function renderTables() {
   );
   $("chunking").replaceChildren(
     ...CHUNKING.map((c) => el("tr", {}, el("th", { scope: "row" }, c.name), el("td", {}, fmt3(c.dense)), el("td", {}, fmt3(c.rerank)))),
+  );
+  $("handbook-rows").replaceChildren(
+    ...HANDBOOK.map((h) => el("tr", {}, el("th", { scope: "row" }, h.name), el("td", {}, h.first), el("td", {}, h.top3))),
   );
   $("run-note").textContent = `${RUN_NOTE}. Run to run the numbers move by about 0.005.`;
 }

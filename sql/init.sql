@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS chunk_lengths (
 CREATE INDEX IF NOT EXISTS chunk_lengths_scope_idx ON chunk_lengths (collection, strategy) INCLUDE (n_terms);
 
 -- Filled by a trigger so no write path can forget it. Deletes follow through the foreign keys.
-CREATE OR REPLACE FUNCTION index_chunk_terms() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION index_chunk_terms() RETURNS trigger LANGUAGE plpgsql
+    SET search_path FROM CURRENT AS $$
 DECLARE
     total INT;
 BEGIN

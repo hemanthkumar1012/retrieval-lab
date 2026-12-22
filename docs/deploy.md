@@ -55,6 +55,9 @@ POST them to `/ingest` with the `X-Admin-Token` header, or run `python -m app.in
 | `UPLOADS_ENABLED` | `false` hides visitor uploads. On by default, limited per IP and deleted after 24 hours |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | your provider. Leave the key empty for retrieval-only |
 
+`regions` in `vercel.json` puts the function in Mumbai (`bom1`), next to the demo's Supabase project. Each
+search makes several database round trips, so set it to the region closest to your own database.
+
 Leave `REDIS_URL` unset. That is what switches the cache and the rate limiter to Postgres.
 
 Vercel installs the packages listed in `pyproject.toml`, not `requirements.txt`. The Docker image

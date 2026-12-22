@@ -92,6 +92,7 @@
           <label><input type="radio" name="mode" value="bm25"><span title="BM25 keyword search only (key 2)">Keywords</span></label>
           <label><input type="radio" name="mode" value="hybrid"><span title="Meaning and keywords, merged with reciprocal rank fusion (key 3)">Hybrid</span></label>
           <label><input type="radio" name="mode" value="hybrid_rerank" checked><span title="Hybrid, then a cross-encoder reorders the top twenty (key 4)">Hybrid + rerank</span></label>
+          <label id="mode-adaptive" hidden><input type="radio" name="mode" value="adaptive"><span title="Rerank only when the two searches do not agree">Adaptive</span></label>
         </fieldset>
         <label class="toggle">
           <input type="checkbox" id="use-cache" checked>

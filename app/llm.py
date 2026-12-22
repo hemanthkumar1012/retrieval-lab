@@ -26,13 +26,19 @@ SYSTEM_WEB = (
 )
 
 
+RANK_ONLY_MODES = ("dense", "bm25", "hybrid")
+
+
 def has_evidence(hits: list[Hit], mode: str) -> bool:
     """Is it worth asking the model at all? The cross-encoder reads the question and the passage
     together, so its score says whether the best passage is about the question. The other modes
     only produce ranks, where something always comes first, so there only an empty list refuses."""
     if not hits:
         return False
-    return mode != "hybrid_rerank" or hits[0].score >= settings.min_rerank_score
+    if mode in RANK_ONLY_MODES:
+        return True
+    # adaptive retrieval settles its own evidence (app/adaptive.py), so an unknown mode is a "no"
+    return mode == "hybrid_rerank" and hits[0].score >= settings.min_rerank_score
 
 
 def is_refusal(answer: str) -> bool:

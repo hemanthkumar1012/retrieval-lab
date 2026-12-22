@@ -509,3 +509,24 @@ mark { background: color-mix(in srgb, var(--lexical) 28%, transparent); color: i
   .status { display: none; }
   .tabs .share { display: none; }
 }
+
+/* ---------- phones: nothing wider than the screen, controls big enough to tap ---------- */
+
+.answer, .sources, .source, .split > * { min-width: 0; }
+.source-doc, .cell { overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .modes { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; }
+  .modes span { display: grid; place-items: center; min-height: 40px; white-space: nowrap; }
+  .nav a { display: inline-flex; align-items: center; min-height: 38px; }
+  .theme { min-height: 38px; }
+  .source-toggle { min-height: 36px; }
+  .switch { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; }
+  .switch button { min-height: 40px; }
+  .history button, .examples button { min-height: 40px; }
+  .overlap { overflow-x: auto; }
+  .matrix { width: 100%; font-size: 13px; }
+  .matrix th, .matrix td { padding-inline: 4px; white-space: normal; }
+}

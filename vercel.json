@@ -5,5 +5,8 @@
       "maxDuration": 60,
       "excludeFiles": "{tests/**,bench/**,docs/**,scripts/**,.github/**}"
     }
-  }
+  },
+  "regions": [
+    "bom1"
+  ]
 }

@@ -48,6 +48,23 @@ password. It travels in a header or request body, never in a URL, so it does not
 browser history or a shared link. Documents expire after 24 hours and expired ones are deleted before
 any workspace is read. A real product would tie the workspace to a signed-in user instead.
 
+**Replacing a document.** `PUT /documents/{id}` stores a new version under the same id. Embedding happens
+first and changes nothing. One transaction then removes the chunks that are gone, adds the new ones and
+leaves the rest alone, so a search sees the whole old version or the whole new one. Chunks have a key made
+from their text and place, and an unchanged chunk keeps its row and its embedding if the model, the text
+preparation and the chunker are the same. Embeddings are reused only within the same document. There is no
+queue: a document is small enough to finish inside the request, and a retry of the same job does nothing.
+
+**Corpus revisions.** A trigger raises a counter for the collection whenever its documents change in any way.
+`/ask` reads it before searching and puts it in the cache scope with the reader's groups, the models and the
+thresholds. If a document changes while an answer is being written, the answer is stored under the old
+revision, where nobody looks. Before this, such an answer could be served for up to an hour.
+
+**Permissions (optional).** With `AUTH_ENABLED=true` an API key decides the tenant and the groups, and a tenant
+field in the body can only be refused, never obeyed. A document can be limited to groups. The filter is part of
+the SQL of each search, before ranking, and BM25 counts only visible documents, so neither results nor scores
+give away that a hidden one exists. Keys are looked up on every request, so revoking works at once.
+
 **Light parsers instead of Unstructured.** Unstructured was the first choice. With only its Word
 support the install grew from 217 MB to 580 MB, and a Vercel function may have 500 MB. pypdf,
 python-docx and lxml cover the same formats in about 20 MB. What is lost: OCR for scans and table
@@ -92,7 +109,7 @@ computing recall, MRR and nDCG.
 next to the documents (`semantic_cache`, `rate_limits`), so the live demo needs no Redis. Redis
 stays supported through `REDIS_URL`; `app/cache.py` picks the backend at startup.
 
-**Semantic cache scope.** Entries are keyed by collection, chunking strategy and retrieval mode as well
+**Semantic cache scope.** Entries are keyed by tenant, collection, chunking strategy, retrieval mode and version (see corpus revisions) as well
 as by query embedding, so changing the retrieval configuration never serves a stale answer
 from a different one. Lookup is a linear scan over at most 2000 entries; beyond that it
 should become an ANN index.

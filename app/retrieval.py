@@ -17,6 +17,17 @@ def _hit(row) -> Hit:
     return Hit(chunk_id, doc_id, text, float(score), title=title, page=page, section=section)
 
 
+def _visible(column: str, collection: str, groups) -> tuple[str, dict]:
+    """SQL that keeps only documents this reader may see, applied inside each search and before any
+    ranking or counting. `groups` is None when there are no permissions to check (no login), and then
+    the queries stay exactly as they were."""
+    if groups is None:
+        return "", {}
+    return (f""" AND {column} IN (SELECT id FROM documents WHERE collection = %(col)s
+                 AND (allowed_groups IS NULL OR allowed_groups && %(groups)s::text[]))""",
+            {"groups": list(groups)})
+
+
 def _with_similarity(rows) -> list[Hit]:
     # kept apart from `score`, which fusion and reranking overwrite
     return [replace(h, similarity=h.score) for h in map(_hit, rows)]
@@ -36,7 +47,8 @@ def _is_small(c, strategy: str, collection: str) -> bool:
     return n < limit
 
 
-def dense_search_vec(qv, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+def dense_search_vec(qv, strategy: str, k: int, collection: str = DEFAULT_COLLECTION,
+                     groups=None) -> list[Hit]:
     """Nearest chunks for one collection and chunking strategy.
 
     Everything shares one HNSW index. pgvector applies the filter *after* the index scan,
@@ -51,17 +63,19 @@ def dense_search_vec(qv, strategy: str, k: int, collection: str = DEFAULT_COLLEC
     set_config(..., true) is transaction-local, which also works through a
     transaction pooler, unlike a session-level SET.
     """
+    visible, extra = _visible("doc_id", collection, groups)
+    params = {"q": qv, "col": collection, "s": strategy, "k": k, **extra}
     with conn() as c:
         if _is_small(c, strategy, collection):
             rows = c.execute(
                 f"""WITH own AS MATERIALIZED (
-                       SELECT id, embedding <=> %s AS dist FROM chunks
-                       WHERE collection = %s AND strategy = %s AND embedding IS NOT NULL
-                   ), best AS (SELECT * FROM own ORDER BY dist LIMIT %s)
+                       SELECT id, embedding <=> %(q)s AS dist FROM chunks
+                       WHERE collection = %(col)s AND strategy = %(s)s AND embedding IS NOT NULL{visible}
+                   ), best AS (SELECT * FROM own ORDER BY dist LIMIT %(k)s)
                    SELECT {_COLUMNS}, 1 - best.dist
                    FROM best JOIN chunks c ON c.id = best.id JOIN documents d ON d.id = c.doc_id
                    ORDER BY best.dist""",
-                (qv, collection, strategy, k),
+                params,
             ).fetchall()
             return _with_similarity(rows)
 
@@ -72,35 +86,39 @@ def dense_search_vec(qv, strategy: str, k: int, collection: str = DEFAULT_COLLEC
         )
         rows = c.execute(
             f"""WITH best AS MATERIALIZED (
-                   SELECT id, embedding <=> %s AS dist FROM chunks
-                   WHERE collection = %s AND strategy = %s
-                   ORDER BY embedding <=> %s LIMIT %s)
+                   SELECT id, embedding <=> %(q)s AS dist FROM chunks
+                   WHERE collection = %(col)s AND strategy = %(s)s{visible}
+                   ORDER BY embedding <=> %(q)s LIMIT %(k)s)
                SELECT {_COLUMNS}, 1 - best.dist
                FROM best JOIN chunks c ON c.id = best.id JOIN documents d ON d.id = c.doc_id
                ORDER BY best.dist""",
-            (qv, collection, strategy, qv, k),
+            params,
         ).fetchall()
     return _with_similarity(rows)
 
 
-def bm25_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+def bm25_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION,
+                groups=None) -> list[Hit]:
     """Okapi BM25 over the chunk_terms inverted index.
 
     For every query term: idf(term) * tf * (k1 + 1) / (tf + k1 * (1 - b + b * len / avg_len)).
     The idf uses the "+ 1" form, so a term found in most chunks scores near zero, never below.
     Counts are per collection: a word that is rare in one set of documents may be common in another.
+    They also leave out documents the reader may not see, so scores reveal nothing about those.
     """
+    visible, extra = _visible("(SELECT doc_id FROM chunks WHERE chunks.id = chunk_id)", collection, groups)
     with conn() as c:
         rows = c.execute(
             f"""WITH q AS MATERIALIZED (
                    SELECT DISTINCT lexeme AS term FROM unnest(to_tsvector('english', %(q)s))
                ), stats AS MATERIALIZED (
                    SELECT count(*)::float8 AS n, avg(n_terms)::float8 AS avg_len
-                   FROM chunk_lengths WHERE collection = %(col)s AND strategy = %(s)s
+                   FROM chunk_lengths WHERE collection = %(col)s AND strategy = %(s)s{visible}
                ), postings AS (
                    SELECT t.chunk_id, t.tf, t.chunk_len, count(*) OVER (PARTITION BY t.term) AS df
                    FROM q JOIN chunk_terms t
                      ON t.collection = %(col)s AND t.strategy = %(s)s AND t.term = q.term
+                   WHERE true{visible}
                ), best AS (
                    SELECT p.chunk_id,
                           sum(ln(1 + (stats.n - p.df + 0.5) / (p.df + 0.5))
@@ -113,31 +131,34 @@ def bm25_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COL
                FROM best JOIN chunks c ON c.id = best.chunk_id JOIN documents d ON d.id = c.doc_id
                ORDER BY best.score DESC, c.id""",
             {"q": query, "col": collection, "s": strategy, "k": k,
-             "k1": settings.bm25_k1, "b": settings.bm25_b},
+             "k1": settings.bm25_k1, "b": settings.bm25_b, **extra},
         ).fetchall()
     return [_hit(r) for r in rows]
 
 
-def ts_rank_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+def ts_rank_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION,
+                   groups=None) -> list[Hit]:
+    visible, extra = _visible("c.doc_id", collection, groups)
     # plainto_tsquery ANDs every term, which kills recall on natural-language
     # questions. Swap the operator to OR and let ts_rank_cd sort it out.
     with conn() as c:
         rows = c.execute(
             f"""WITH q AS (
-                   SELECT replace(plainto_tsquery('english', %s)::text, '&', '|')::tsquery AS tq
+                   SELECT replace(plainto_tsquery('english', %(q)s)::text, '&', '|')::tsquery AS tq
                )
                SELECT {_COLUMNS}, ts_rank_cd(c.tsv, q.tq, 32) AS rank
                FROM q, chunks c JOIN documents d ON d.id = c.doc_id
-               WHERE c.collection = %s AND c.strategy = %s AND c.tsv @@ q.tq
-               ORDER BY rank DESC, c.id LIMIT %s""",
-            (query, collection, strategy, k),
+               WHERE c.collection = %(col)s AND c.strategy = %(s)s AND c.tsv @@ q.tq{visible}
+               ORDER BY rank DESC, c.id LIMIT %(k)s""",
+            {"q": query, "col": collection, "s": strategy, "k": k, **extra},
         ).fetchall()
     return [_hit(r) for r in rows]
 
 
-def lexical_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION) -> list[Hit]:
+def lexical_search(query: str, strategy: str, k: int, collection: str = DEFAULT_COLLECTION,
+                   groups=None) -> list[Hit]:
     search = ts_rank_search if settings.lexical_ranker == "ts_rank" else bm25_search
-    return search(query, strategy, k, collection)
+    return search(query, strategy, k, collection, groups)
 
 
 def rerank(query: str, hits: list[Hit], top_n: int) -> list[Hit]:
@@ -164,6 +185,7 @@ def retrieve(
     rerank_depth: int = 20,
     qvec=None,
     collection: str = DEFAULT_COLLECTION,
+    groups=None,
 ) -> tuple[list[Hit], dict]:
     """Returns (hits, timings_ms). Timings are per stage so the benchmark can
     show where the latency goes. In the hybrid modes the vector and keyword
@@ -183,17 +205,17 @@ def retrieve(
         return now
 
     if mode == "dense":
-        hits = dense_search_vec(embed_query(query) if qvec is None else qvec, strategy, k, collection)
+        hits = dense_search_vec(embed_query(query) if qvec is None else qvec, strategy, k, collection, groups)
         lap("dense", t0)
     elif mode == "bm25":
-        hits = lexical_search(query, strategy, k, collection)
+        hits = lexical_search(query, strategy, k, collection, groups)
         lap("lexical", t0)
     else:
         if qvec is None:
             qvec = embed_query(query)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            lexical_job = pool.submit(_timed, lexical_search, query, strategy, candidates, collection)
-            d, t["dense"] = _timed(dense_search_vec, qvec, strategy, candidates, collection)
+            lexical_job = pool.submit(_timed, lexical_search, query, strategy, candidates, collection, groups)
+            d, t["dense"] = _timed(dense_search_vec, qvec, strategy, candidates, collection, groups)
             lex, t["lexical"] = lexical_job.result()
         s = time.perf_counter()
         fused = rrf({"dense": d, "lexical": lex}, weights={"lexical": settings.lexical_weight})

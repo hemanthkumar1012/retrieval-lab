@@ -18,14 +18,14 @@ MAX_ENTRIES = 2000
 
 
 def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None,
-           collection: str = "scifact") -> Optional[dict]:
+           collection: str = "scifact", version: str = "") -> Optional[dict]:
     with conn() as c:
         row = c.execute(
             """SELECT payload, 1 - (embedding <=> %s) AS sim
                FROM semantic_cache
                WHERE scope = %s AND created_at > now() - make_interval(secs => %s)
                ORDER BY embedding <=> %s LIMIT 1""",
-            (qvec, scope_for(strategy, mode, tenant, collection), settings.cache_ttl_seconds, qvec),
+            (qvec, scope_for(strategy, mode, tenant, collection, version), settings.cache_ttl_seconds, qvec),
         ).fetchone()
     if row is None or float(row[1]) < settings.cache_threshold:
         return None
@@ -35,8 +35,8 @@ def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None
 
 
 def store(query: str, qvec: np.ndarray, strategy: str, mode: str, payload: dict,
-          tenant: str | None = None, collection: str = "scifact") -> None:
-    scope = scope_for(strategy, mode, tenant, collection)
+          tenant: str | None = None, collection: str = "scifact", version: str = "") -> None:
+    scope = scope_for(strategy, mode, tenant, collection, version)
     with conn() as c:
         c.execute("DELETE FROM semantic_cache WHERE scope = %s AND query = %s", (scope, query))
         c.execute(

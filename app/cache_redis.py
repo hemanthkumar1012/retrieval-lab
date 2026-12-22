@@ -28,7 +28,7 @@ def _key(scope: str, q: str) -> str:
 
 
 def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None,
-           collection: str = "scifact") -> Optional[dict]:
+           collection: str = "scifact", version: str = "") -> Optional[dict]:
     keys = _r.zrevrange(INDEX_KEY, 0, MAX_ENTRIES - 1)
     if not keys:
         return None
@@ -38,7 +38,7 @@ def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None
         pipe.hmget(k, "vec", "scope")
     rows = pipe.execute()
 
-    scope = scope_for(strategy, mode, tenant, collection).encode()
+    scope = scope_for(strategy, mode, tenant, collection, version).encode()
     best, best_key = -1.0, None
     for k, (raw, sc) in zip(keys, rows, strict=True):
         if raw is None or sc != scope:
@@ -60,8 +60,8 @@ def lookup(qvec: np.ndarray, strategy: str, mode: str, tenant: str | None = None
 
 
 def store(query: str, qvec: np.ndarray, strategy: str, mode: str, payload: dict,
-          tenant: str | None = None, collection: str = "scifact") -> None:
-    scope = scope_for(strategy, mode, tenant, collection)
+          tenant: str | None = None, collection: str = "scifact", version: str = "") -> None:
+    scope = scope_for(strategy, mode, tenant, collection, version)
     key = _key(scope, query)
     pipe = _r.pipeline()
     pipe.hset(

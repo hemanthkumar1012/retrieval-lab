@@ -49,6 +49,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(main.cache, "lookup", lambda *a: f.lookups.append(a) or f.cached)
     monkeypatch.setattr(main.cache, "store", lambda *a: f.stored.append(a))
     monkeypatch.setattr(main.documents, "purge_expired", lambda: 0)
+    monkeypatch.setattr(main.documents, "answer_version", lambda *a: "7-abc")
     monkeypatch.setattr(settings, "rate_limit_per_minute", 0)
     monkeypatch.setattr(settings, "llm_api_key", "test")
     return f

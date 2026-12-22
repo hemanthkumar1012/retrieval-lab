@@ -13,7 +13,7 @@ test:
 	pytest -q
 
 test-sql: up
-	TEST_DATABASE_URL=postgresql://rag:rag@localhost:5432/rag pytest -q tests/test_sql_integration.py
+	TEST_DATABASE_URL=postgresql://rag:rag@localhost:5432/rag pytest -q tests/test_sql_integration.py tests/test_permissions.py
 
 smoke:
 	bash scripts/smoke.sh

@@ -25,7 +25,8 @@ limiter use Postgres, so there is nothing else to host.
 
 Upgrading a database from before document upload existed? Run
 `sql/migrations/002_documents_and_bm25.sql` in the SQL editor once, **before** deploying the new
-version. It only adds columns and tables, and the previous version keeps working on it.
+version, then `003_versions_and_permissions.sql`. They only add columns, tables and triggers, and the previous
+version keeps working on the result.
 
 ## 2. Load data
 

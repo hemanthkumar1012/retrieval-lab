@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     # scripts/export_models.py). Empty means the models/ folder at the repo root.
     models_dir: str = ""
     embed_dim: int = 384
+    embed_model: str = "bge-small-en-v1.5"  # folder in models/
 
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: str = ""
@@ -71,6 +72,11 @@ class Settings(BaseSettings):
     adaptive_probe_margin: float = 1.0
     adaptive_rerank_depth: int = 20
     adaptive_rerank_budget_ms: float = 1500.0  # 0 means no limit
+
+    # API keys, tenants and document permissions (app/auth.py). Off keeps the open demo: visitors get
+    # private workspaces, and nobody has to log in.
+    auth_enabled: bool = False
+    max_tenant_docs: int = 1000
 
     # visitor uploads: private to a random workspace id and deleted after the TTL
     uploads_enabled: bool = True

@@ -1,13 +1,17 @@
 import argparse
+import hashlib
 import json
 import sys
 from typing import Iterable
 
 from . import cache
 from .chunking import chunk
+from .config import settings
 from .db import close_pool, conn, open_pool
 from .embeddings import embed_docs
 from .parsing import Parsed, ParseError
+
+PREPARATION = "v1"  # raise it when the text given to the embedder is prepared differently
 
 
 def ingest(docs: Iterable[dict], strategy: str, batch_docs: int = 64) -> int:
@@ -64,6 +68,27 @@ def _flush(batch: list[dict], strategy: str) -> int:
     return len(rows)
 
 
+class VersionConflict(Exception):
+    """Somebody else replaced the document since the caller last looked at it."""
+
+
+def index_version(strategy: str) -> str:
+    """Two embeddings may stand in for each other only if this is equal: same model, same text
+    preparation, same chunker."""
+    return f"{settings.embed_model}/{PREPARATION}/{strategy}"
+
+
+def _keys(rows) -> list[str]:
+    """A stable name for each chunk, from its text and place. The same text twice gets a counter."""
+    seen: dict[str, int] = {}
+    out = []
+    for _, text, page, section in rows:
+        h = hashlib.sha256(f"{page}\x1f{section}\x1f{text}".encode()).hexdigest()[:32]
+        seen[h] = seen.get(h, 0) + 1
+        out.append(f"{h}-{seen[h]}")
+    return out
+
+
 def ingest_sections(
     doc_id: str,
     parsed: Parsed,
@@ -72,10 +97,21 @@ def ingest_sections(
     source: str | None = None,
     max_chunks: int | None = None,
     ttl_hours: int | None = None,
+    allowed_groups: list[str] | None = None,
+    expected_version: int | None = None,
 ) -> int:
-    """Stores one parsed file. Chunks never cross a page or heading, so each one has a single,
-    exact place to cite. The heading is repeated in every chunk of its section: "Carry-over"
-    in front of "Up to five days" is what makes that sentence findable."""
+    """Stores or replaces one parsed file. Returns the number of chunks.
+
+    Chunks never cross a page or heading, so each one has a single, exact place to cite. The heading
+    is repeated in every chunk of its section: "Carry-over" in front of "Up to five days" is what
+    makes that sentence findable.
+
+    A replacement is all or nothing. The slow part, embedding, happens first and touches nothing.
+    Then one transaction removes what is gone, adds what is new and leaves unchanged chunks alone, so
+    readers see the old version until it commits and the new one from then on. Running the same job
+    twice changes nothing. Two jobs for one document queue up on a lock, and `expected_version` makes
+    the second one fail instead of undoing the first. Permissions of an existing document are kept.
+    """
     rows = []  # (idx, text, page, section)
     for sec in parsed.sections:
         for piece in chunk(sec.text, strategy):
@@ -83,23 +119,56 @@ def ingest_sections(
             rows.append((len(rows), text, sec.page, sec.heading))
     if max_chunks and len(rows) > max_chunks:
         raise ParseError(f"This document is too long ({len(rows)} passages, the limit is {max_chunks}).")
+    keys, version = _keys(rows), index_version(strategy)
+    content_hash = hashlib.sha256("\n".join([version, parsed.title, *keys]).encode()).hexdigest()
 
-    vecs = embed_docs([r[1] for r in rows])
+    # embeddings are reused only from this same document
+    with conn() as c:
+        have = {r[0] for r in c.execute(
+            "SELECT chunk_key FROM chunks WHERE doc_id = %s AND strategy = %s AND index_version = %s",
+            (doc_id, strategy, version))}
+    fresh = [i for i, key in enumerate(keys) if key not in have]
+    vecs = dict(zip([keys[i] for i in fresh], embed_docs([rows[i][1] for i in fresh]) if fresh else [],
+                    strict=True))
+
     with conn() as c, c.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (doc_id,))
+        cur.execute("SELECT version, content_hash FROM documents WHERE id = %s", (doc_id,))
+        old = cur.fetchone()
+        if expected_version is not None and (old is None or old[0] != expected_version):
+            raise VersionConflict(old[0] if old else None)
+        if old and old[1] == content_hash:
+            cur.execute("UPDATE documents SET expires_at = now() + make_interval(hours => %s) WHERE id = %s"
+                        " AND expires_at IS NOT NULL", (ttl_hours, doc_id))
+            return len(rows)
         cur.execute(
-            """INSERT INTO documents (id, title, source, collection, pages, expires_at)
-               VALUES (%s, %s, %s, %s, %s, now() + make_interval(hours => %s))
+            """INSERT INTO documents
+                   (id, title, source, collection, pages, expires_at, content_hash, allowed_groups)
+               VALUES (%s, %s, %s, %s, %s, now() + make_interval(hours => %s), %s, %s)
                ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, source = EXCLUDED.source,
-                   pages = EXCLUDED.pages, expires_at = EXCLUDED.expires_at""",
-            (doc_id, parsed.title, source, collection, parsed.pages, ttl_hours),
+                   pages = EXCLUDED.pages, expires_at = EXCLUDED.expires_at,
+                   content_hash = EXCLUDED.content_hash, version = documents.version + 1""",
+            (doc_id, parsed.title, source, collection, parsed.pages, ttl_hours, content_hash, allowed_groups),
         )
-        cur.execute("DELETE FROM chunks WHERE doc_id = %s AND strategy = %s", (doc_id, strategy))
+        cur.execute(
+            """DELETE FROM chunks WHERE doc_id = %s AND strategy = %s
+               AND (chunk_key IS NULL OR index_version IS DISTINCT FROM %s OR NOT chunk_key = ANY(%s))""",
+            (doc_id, strategy, version, keys))
+        cur.execute("SELECT chunk_key FROM chunks WHERE doc_id = %s AND strategy = %s", (doc_id, strategy))
+        kept = {r[0] for r in cur.fetchall()}
+        missing = [i for i, key in enumerate(keys) if key not in kept]
+        if any(keys[i] not in vecs for i in missing):
+            # another job removed a chunk between the look and the lock
+            late = [i for i in missing if keys[i] not in vecs]
+            vecs |= dict(zip([keys[i] for i in late], embed_docs([rows[i][1] for i in late]), strict=True))
         cur.executemany(
-            """INSERT INTO chunks (doc_id, strategy, idx, text, page, section, collection, embedding)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-            [(doc_id, strategy, idx, text, page, section, collection, vec)
-             for (idx, text, page, section), vec in zip(rows, vecs, strict=True)],
-        )
+            "UPDATE chunks SET idx = %s WHERE doc_id = %s AND strategy = %s AND chunk_key = %s AND idx <> %s",
+            [(i, doc_id, strategy, key, i) for i, key in enumerate(keys) if key in kept])
+        cur.executemany(
+            """INSERT INTO chunks (doc_id, strategy, idx, text, page, section, collection, embedding,
+                                   chunk_key, index_version)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            [(doc_id, strategy, *rows[i], collection, vecs[keys[i]], keys[i], version) for i in missing])
     return len(rows)
 
 

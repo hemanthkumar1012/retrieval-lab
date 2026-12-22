@@ -111,11 +111,11 @@ def term_coverage(query: str, chunk_id: int | None, strategy: str, collection: s
         ).fetchone()
 
 
-def search_both(query: str, strategy: str, candidates: int, qvec, collection: str):
+def search_both(query: str, strategy: str, candidates: int, qvec, collection: str, groups=None):
     """Both searches at once, as in the hybrid mode: (dense, lexical, terms, matched, timings)."""
     def keywords():
         start = time.perf_counter()
-        hits = lexical_search(query, strategy, candidates, collection)
+        hits = lexical_search(query, strategy, candidates, collection, groups)
         counts = term_coverage(query, hits[0].chunk_id if hits else None, strategy, collection)
         return hits, counts, (time.perf_counter() - start) * 1000
 
@@ -124,7 +124,7 @@ def search_both(query: str, strategy: str, candidates: int, qvec, collection: st
     with ThreadPoolExecutor(max_workers=2) as pool:
         job = pool.submit(keywords)
         start = time.perf_counter()
-        dense = dense_search_vec(qvec, strategy, candidates, collection)
+        dense = dense_search_vec(qvec, strategy, candidates, collection, groups)
         dense_ms = (time.perf_counter() - start) * 1000
         lexical, (terms, matched), lexical_ms = job.result()
     return dense, lexical, terms, matched, {"dense": dense_ms, "lexical": lexical_ms}
@@ -193,9 +193,9 @@ def order_and_check(query: str, route: str, reason: str, ordered: list[Hit], poo
 
 
 def adaptive_retrieve(query: str, strategy: str, k: int = 5, candidates: int = 50, qvec=None,
-                      collection: str = DEFAULT_COLLECTION) -> Result:
+                      collection: str = DEFAULT_COLLECTION, groups=None) -> Result:
     t0 = time.perf_counter()
-    dense, lexical, terms, matched, t = search_both(query, strategy, candidates, qvec, collection)
+    dense, lexical, terms, matched, t = search_both(query, strategy, candidates, qvec, collection, groups)
 
     s = time.perf_counter()
     fused = rrf({"dense": dense, "lexical": lexical}, weights={"lexical": settings.lexical_weight})

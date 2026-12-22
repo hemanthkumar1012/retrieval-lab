@@ -8,7 +8,10 @@ CREATE TABLE IF NOT EXISTS documents (
     collection TEXT NOT NULL DEFAULT 'scifact',
     pages      INT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    expires_at TIMESTAMPTZ              -- NULL for permanent documents, set on visitor uploads
+    expires_at TIMESTAMPTZ,             -- NULL for permanent documents, set on visitor uploads
+    content_hash   TEXT,
+    version        INT NOT NULL DEFAULT 1,
+    allowed_groups TEXT[]               -- NULL: everyone who may search the collection
 );
 
 -- one row per chunk; `strategy` lets several chunkings of the same corpus
@@ -23,7 +26,9 @@ CREATE TABLE IF NOT EXISTS chunks (
     embedding VECTOR(384),
     collection TEXT NOT NULL DEFAULT 'scifact',
     page       INT,                     -- where the chunk came from, for citations
-    section    TEXT
+    section    TEXT,
+    chunk_key     TEXT,                 -- same text in the same place keeps its key and its row
+    index_version TEXT                  -- embedding model, text preparation and chunker
 );
 
 CREATE INDEX IF NOT EXISTS chunks_tsv_idx ON chunks USING GIN (tsv);
@@ -74,6 +79,41 @@ END $$;
 CREATE OR REPLACE TRIGGER chunks_index_terms AFTER INSERT ON chunks
     FOR EACH ROW EXECUTE FUNCTION index_chunk_terms();
 
+-- ---- versions, permissions and revisions (migration 003)
+CREATE TABLE IF NOT EXISTS corpus_revisions (
+    collection TEXT PRIMARY KEY,
+    revision   BIGINT NOT NULL DEFAULT 1
+);
+
+-- Goes up in the same transaction as any change to a collection's documents: new, replaced, deleted,
+-- expired, or shared with other people. Cached answers carry the revision they were built from, so an
+-- answer written while its document was being changed can never be served afterwards. A trigger does it,
+-- so it also covers writers that know nothing about revisions.
+CREATE OR REPLACE FUNCTION bump_corpus_revision() RETURNS trigger LANGUAGE plpgsql
+    SET search_path FROM CURRENT AS $$
+BEGIN
+    INSERT INTO corpus_revisions (collection)
+    SELECT DISTINCT collection FROM changed ORDER BY collection
+    ON CONFLICT (collection) DO UPDATE SET revision = corpus_revisions.revision + 1;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER documents_revision_insert AFTER INSERT ON documents
+    REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION bump_corpus_revision();
+CREATE OR REPLACE TRIGGER documents_revision_update AFTER UPDATE ON documents
+    REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION bump_corpus_revision();
+CREATE OR REPLACE TRIGGER documents_revision_delete AFTER DELETE ON documents
+    REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION bump_corpus_revision();
+
+-- Used only with AUTH_ENABLED=true. The key itself is never stored.
+CREATE TABLE IF NOT EXISTS api_keys (
+    key_hash   TEXT PRIMARY KEY,
+    tenant     TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    groups     TEXT[] NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    revoked_at TIMESTAMPTZ
+);
+
 -- Semantic cache and rate-limit counters, used when REDIS_URL is not set (serverless deploys).
 CREATE TABLE IF NOT EXISTS semantic_cache (
     id         BIGSERIAL PRIMARY KEY,
@@ -97,6 +137,8 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 -- backend connects as the database owner, which is unaffected, and so is plain Postgres.
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chunks    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE corpus_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE api_keys         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chunk_terms   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chunk_lengths ENABLE ROW LEVEL SECURITY;
 ALTER TABLE semantic_cache ENABLE ROW LEVEL SECURITY;

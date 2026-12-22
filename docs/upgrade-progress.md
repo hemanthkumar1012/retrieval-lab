@@ -3,7 +3,7 @@
 | Phase | Status |
 |---|---|
 | 1. Measure and implement adaptive retrieval | Done. Opt-in, off by default, because the gain depends on the documents |
-| 2. Document lifecycle and permissions | Not started |
+| 2. Document lifecycle and permissions | Done. Login is optional and off by default. Needs migration 003 |
 | 3. Evidence quality and scale | Not started |
 | 4. Train and evaluate | Not started |
 
@@ -149,7 +149,31 @@ python -m bench.adaptive_bench --squad path/to/dev-v2.0.json --limit 800   # run
 python -m bench.adaptive_bench --scifact
 ```
 
-### Next smallest task
+## Phase 2: document lifecycle and permissions
 
-Fix the false refusals on informally worded questions listed above. Then start phase 2 with content hashes
-on documents.
+| Capability | Before | Now |
+|---|---|---|
+| Replace a document | delete and upload again | `PUT /documents/{id}`, one transaction, optional `If-Match` |
+| Content hash, chunk keys, index version | missing | `documents.content_hash`, `chunks.chunk_key`, `chunks.index_version` |
+| Embedding reuse | none | unchanged chunks of the same document |
+| Repeated job | re-embedded everything | no change |
+| Answer written while its document changes | could be cached and served for an hour | stored under the old revision, never served |
+| Cache key | tenant, collection, strategy, mode | also revision, groups, models, thresholds |
+| Tenant | from the request body | from the API key when login is on |
+| Document permissions | missing | groups, filtered inside each search |
+
+**Evidence.** `tests/test_permissions.py` has 25 tests that run through the real API on Postgres, each on a new
+and on a migrated database: two tenants with the same question, people with different groups in all five
+modes with both the exact scan and HNSW, revoked keys and groups, a crash in the middle of a replacement, six
+replacements at once, and a change during an answer. Removing the permission filter, the revision, the
+groups in the cache key or the lock makes tests fail. The version of the app that was live before this change
+passes its smoke test on a migrated database.
+
+**Migration.** Run `sql/migrations/003_versions_and_permissions.sql` before deploying. It only adds things and can
+run twice. To go back, deploy the previous version and leave the new columns in place. There is no backfill:
+documents stored earlier get their keys the next time they are replaced.
+
+**Limitations.** No queue, because uploads finish inside the request. There is no login page, keys are made on the
+command line. The page of the demo does not offer replacing a document yet. `POST /ingest` stays an admin tool
+for the public collections. With login on, the reader's groups are a snapshot at the start of each request.
+

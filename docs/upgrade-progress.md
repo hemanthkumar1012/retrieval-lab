@@ -2,7 +2,7 @@
 
 | Phase | Status |
 |---|---|
-| 1. Measure and implement adaptive retrieval | Built and tested locally. **SciFact comparison pending**, so it is not promoted: opt-in, off by default |
+| 1. Measure and implement adaptive retrieval | Done. Opt-in, off by default, because the gain depends on the documents |
 | 2. Document lifecycle and permissions | Not started |
 | 3. Evidence quality and scale | Not started |
 | 4. Train and evaluate | Not started |
@@ -63,6 +63,23 @@ paid for the probe, which made p95 worse. The code was changed afterwards, the t
 | rerank 40 | 0.906 | 0.942 | 996 | 1135 | 986 | 0 | 156 |
 | adaptive | 0.898 | 0.932 | 460 | 573 | 367 | 0 | 156 |
 
+**Run C.** SciFact test split, all 300 queries, on a GitHub runner (faster than the local machine, so times
+compare only within this table). Every query has an answer.
+
+| method | top 1 | recall@5 | nDCG@10 | p50 ms | p95 ms | mean ms | wrongly refused (of 300) |
+|---|---|---|---|---|---|---|---|
+| hybrid | 0.597 | 0.774 | 0.718 | 11 | 19 | 12 | 0 |
+| rerank 20 | 0.597 | 0.798 | 0.720 | 259 | 293 | 260 | 0 |
+| rerank 40 | 0.587 | 0.787 | 0.709 | 512 | 573 | 514 | 0 |
+| adaptive | 0.607 | 0.798 | 0.724 | 256 | 295 | 228 | 0 |
+
+Adaptive minus hybrid is +0.006 nDCG@10 (95% interval -0.019 to +0.032), so no real difference. The searches
+agree less on scientific claims, so only 16% of queries skipped the full rerank and the mean fell by 12%.
+On this data plain hybrid is as good and about 20 times faster. Scores differ slightly from the README's
+table, which used 100 candidates per search and 40 passages per query instead of 50 and 20.
+
+Findings from run B:
+
 - Adaptive minus hybrid, top 1: +0.143 (95% interval +0.094 to +0.189).
 - Adaptive minus rerank 20: no difference on any answerable question.
 - The full rerank was skipped for 31% of questions. Gate decisions equal to rerank 20: all.
@@ -86,9 +103,8 @@ A stand-in replaced the language model. Postgres and Redis caches were both used
 
 ### Limitations and risks
 
-- **SciFact is pending.** Hugging Face is not reachable from the machine used. The earlier figures (hybrid
-  0.711 nDCG@10 at 19 ms p95, reranked 0.706 at 803 ms) were **not** reproduced here. Reranking did not help
-  there, so adaptive may save time without changing quality, or may save less than plain hybrid.
+- **The gain depends on the documents.** Mean time fell by 24% on SQuAD and 12% on SciFact, and p95 did not
+  improve on either. Where reranking adds nothing, as on SciFact, plain hybrid is the better choice.
 - Under load the budget can cut a rerank short, so results can differ between two identical requests.
 - The budget is a prediction made before scoring starts. A single slow ONNX call can overrun it.
 - Identifier routing was tested on only a handful of questions.
@@ -114,11 +130,11 @@ TEST_DATABASE_URL=postgresql://rag:rag@localhost:5432/rag pytest -q
 make adaptive-bench                                                        # handbook, offline
 python -m bench.adaptive_bench --squad path/to/dev-v2.0.json --limit 800   # run A
 
-# pending: needs Hugging Face. Also part of the manual "bench" workflow.
+# run C, needs Hugging Face. Also part of the manual "bench" workflow.
 python -m bench.adaptive_bench --scifact
 ```
 
 ### Next smallest task
 
-Run the SciFact comparison. If adaptive is no worse than hybrid there, try it on a preview deployment.
-Then start phase 2 with content hashes on documents.
+Fix the false refusals on informally worded questions listed above. Then start phase 2 with content hashes
+on documents.

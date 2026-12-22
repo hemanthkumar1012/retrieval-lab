@@ -179,7 +179,8 @@ articles that were not used to choose the threshold (local run, two shared CPU c
 It gives the reranker's quality with 24% less time on average. The slowest questions gain nothing,
 because they are the ones that still need reranking. It made the same refusal decision as always
 reranking on every question. The reranker matters far more here than on SciFact, which is why it is not
-simply switched off. It stays opt-in until it has been measured on SciFact and on the live server.
+simply switched off. On SciFact, where reranking adds nothing, adaptive matched it with 12% less time, but
+plain hybrid was just as good and far faster. The gain depends on the documents, so the mode stays opt-in.
 `make adaptive-bench` runs it on the handbook, and [docs/upgrade-progress.md](docs/upgrade-progress.md)
 has the full evidence.
 

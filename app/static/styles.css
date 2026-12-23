@@ -282,6 +282,8 @@ input:focus-visible + .pick { outline: 2px solid var(--focus); outline-offset: 2
   background: color-mix(in srgb, #d6453d 10%, var(--surface)); border: 1px solid color-mix(in srgb, #d6453d 40%, var(--line));
   font: 400 15px/1.5 var(--sans);
 }
+/* expected and temporary, so it should not look like a crash */
+.notice.calm { background: var(--surface); border-color: var(--line); }
 
 .cite {
   display: inline-block; min-width: 1.45em; margin: 0 .1em; padding: 0 .3em;

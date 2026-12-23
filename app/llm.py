@@ -52,7 +52,25 @@ def _label(h: Hit) -> str:
 
 
 class LLMError(Exception):
-    """The chat endpoint answered with an error status; the message carries what it said."""
+    """The chat endpoint answered with an error status. The message carries what it said, which is for logs
+    and command line tools. Visitors get `public_error` instead."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+PASSAGES_REMAIN = "The passages found for your question are still shown on this page."
+
+
+def public_error(status: int | None) -> dict:
+    """What a visitor may see: no provider text, which is long and can name accounts or plans."""
+    if status == 429:
+        return {"code": "quota",
+                "message": "The free AI limit is used up for now, so there is no written answer. "
+                           + PASSAGES_REMAIN}
+    return {"code": "llm_failed",
+            "message": f"The language model is not available right now. {PASSAGES_REMAIN}"}
 
 
 def build_messages(question: str, hits: list[Hit], web: list[dict] | None = None) -> list[dict]:
@@ -88,7 +106,7 @@ async def stream_completion(messages: list[dict]) -> AsyncIterator[str]:
         ) as resp:
             if resp.status_code >= 400:
                 detail = (await resp.aread()).decode(errors="replace")[:300]
-                raise LLMError(f"LLM request failed ({resp.status_code}): {detail}")
+                raise LLMError(f"LLM request failed ({resp.status_code}): {detail}", resp.status_code)
             async for line in resp.aiter_lines():
                 if not line.startswith("data: "):
                     continue

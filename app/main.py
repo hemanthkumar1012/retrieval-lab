@@ -25,7 +25,15 @@ from .db import close_pool, conn, open_pool
 from .embeddings import embed_query
 from .fetch import fetch_page
 from .ingest import VersionConflict, ingest
-from .llm import NOT_FOUND, LLMError, build_messages, has_evidence, is_refusal, stream_completion
+from .llm import (
+    NOT_FOUND,
+    LLMError,
+    build_messages,
+    has_evidence,
+    is_refusal,
+    public_error,
+    stream_completion,
+)
 from .parsing import ParseError
 from .retrieval import DEFAULT_COLLECTION, MODES, retrieve
 from .rewrite import reword
@@ -395,15 +403,16 @@ async def ask(req: QueryRequest, who: Access = Depends(reader)):
                 if not settings.verify_claims:
                     yield _sse("token", delta)
         except LLMError as e:
-            yield _sse("error", {"message": str(e)})
+            log.warning("%s", " ".join(str(e).split()))
+            yield _sse("error", public_error(e.status))
             return
         except httpx.TimeoutException:
             yield _sse("error", {"message": "The language model did not answer in time. Try again."})
             return
         except httpx.HTTPError as e:
             # sources were already sent; tell the client instead of dropping the stream
-            status = getattr(getattr(e, "response", None), "status_code", None)
-            yield _sse("error", {"message": f"LLM request failed ({status or type(e).__name__})"})
+            log.warning("LLM request failed: %s", type(e).__name__)
+            yield _sse("error", public_error(None))
             return
 
         answer = "".join(parts)

@@ -302,7 +302,7 @@ export async function ask(query) {
           paint(true);
         } else if (event === "error") {
           $("answer").querySelector(".waiting")?.remove();
-          $("answer").prepend(el("p", { class: "notice", role: "alert" }, data.message));
+          $("answer").prepend(el("p", { class: data.code === "quota" ? "notice calm" : "notice", role: "alert" }, data.message));
         } else if (event === "done") {
           paint(false);
           if (data.refused) webNote += REFUSALS[data.reason] ?? "";

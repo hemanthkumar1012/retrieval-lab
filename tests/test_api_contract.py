@@ -264,3 +264,19 @@ def test_reworded_questions_are_checked(monkeypatch, reply, expected):
 
     monkeypatch.setattr(rewrite, "stream_completion", broken)
     assert asyncio.run(rewrite.reword("Is booze covered")) is None
+
+
+@pytest.mark.parametrize("status, code, words", [
+    (429, "quota", "The free AI limit is used up for now"), (404, "llm_failed", "not available right now")])
+def test_a_provider_error_is_not_shown_to_visitors(client, fake, monkeypatch, caplog, status, code, words):
+    async def broken(messages):
+        raise main.LLMError(f'LLM request failed ({status}): [{{"error": "plan of project 123"}}]', status)
+        yield
+
+    monkeypatch.setattr(main, "stream_completion", broken)
+    body = client.post("/ask", json={"query": "hotel limit"}).text
+    assert "event: meta" in body and "Hotels cost" in body  # the passages still arrive
+    error = json.loads(body.split("event: error\ndata: ")[1].split("\n")[0])
+    assert error["code"] == code and words in error["message"]
+    assert "project 123" not in body and "project 123" in caplog.text  # kept for the owner
+    assert fake.stored == []

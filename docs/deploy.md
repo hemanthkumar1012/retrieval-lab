@@ -66,8 +66,9 @@ uses `requirements.txt`, and a test checks that the two lists stay equal.
 
 Any OpenAI-compatible chat endpoint works. For Gemini use
 `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` and a current model name,
-since Google retires old ones for new keys. A wrong name shows up on the page as the provider's
-own error message.
+since Google retires old ones for new keys. With a wrong name the page
+says that the language model is not available, and the function's log has the provider's own message. When the
+provider's quota is used up (status 429), the page says so and still shows the passages.
 
 Set a spending cap with your LLM provider as well. The rate limit is per IP and best effort.
 

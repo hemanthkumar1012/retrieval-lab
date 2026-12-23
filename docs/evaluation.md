@@ -119,4 +119,34 @@ without a check, which `/ask` refuses.
   be close in meaning. It now accepts that as evidence, and 2 to 7% remain.
 - A million chunks was **not** tried: vectors, text and indexes need more disk and memory than this machine has.
 
-BIGDATA
+## Other datasets
+
+BEIR test splits on a GitHub runner, `recursive_256`, original model. nDCG@10:
+
+| retrieval | SciFact (5,183 documents) | NFCorpus (3,633) | FiQA (57,638) |
+|---|---|---|---|
+| vectors | 0.699 | 0.334 | **0.368** |
+| BM25 | 0.694 | 0.324 | 0.237 |
+| hybrid | 0.711 | 0.359 | 0.342 |
+| hybrid + rerank | 0.717 | **0.363** | 0.366 |
+| adaptive | **0.720** | 0.363 | 0.366 |
+
+**Hybrid is not always better.** On FiQA, questions about money in everyday words, BM25 is weak and equal weights pull
+the vectors down from 0.368 to 0.342. A lower `LEXICAL_WEIGHT` would suit such a collection.
+
+### The vector index
+
+FiQA, 71,744 chunks, the 10 nearest compared with an exact scan:
+
+| vector index | recall@10 of the exact result | p50 ms | p95 ms |
+|---|---|---|---|
+| exact scan | 1.000 | 150.1 | 158.9 |
+| HNSW, ef_search 10 | 0.793 | 0.9 | 1.3 |
+| HNSW, ef_search 20 | 0.876 | 1.0 | 1.3 |
+| HNSW, ef_search 40 | 0.934 | 1.2 | 1.5 |
+| HNSW, ef_search 100 | 0.976 | 1.7 | 2.2 |
+| HNSW, ef_search 200 | 0.991 | 2.3 | 3.2 |
+| HNSW, ef_search 400 | 0.997 | 3.6 | 5.0 |
+
+The default of 100 finds 97.6% at a hundredth of the exact scan's time. On the smaller NFCorpus (6,936 chunks) 200 and
+more took as long as the exact scan (about 17 ms).

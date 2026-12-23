@@ -61,6 +61,10 @@ the API, no build step. It is a few small ES modules (`app/static/*.js`) and han
    not find the answer and never calls the model. Otherwise the model answers from the passages, with
    an exact sentence to use when they do not help.
 
+Three more options are off by default: `VERIFY_CLAIMS` marks sentences whose numbers, words or citations the cited
+passage does not support, `QUERY_REWRITE_ENABLED` rewords a question before refusing it, and the `parent_child`
+chunker searches small passages but lets the model read the text around them.
+
 There is also an optional **adaptive** mode, off by default (`ADAPTIVE_ENABLED=true`). It skips the full
 rerank when both searches already agree, and still scores three passages so that it can refuse. See
 [Adaptive retrieval](#adaptive-retrieval).
@@ -68,7 +72,7 @@ rerank when both searches already agree, and still scores three passages so that
 Uploaded files are split by page (PDF) or heading (Word, HTML, Markdown), and chunks never cross one,
 so every citation points at a single place.
 
-Chunking strategies (`fixed_128/256/512`, `sentence_256`, `recursive_256/512`) are stored
+Chunking strategies (`fixed_128/256/512`, `sentence_256`, `recursive_256/512`, `semantic_256`, `parent_child`) are stored
 side by side in the `chunks` table, keyed by a `strategy` column, so they can be compared
 on identical data. See [docs/architecture.md](docs/architecture.md) for the design notes.
 
@@ -187,6 +191,28 @@ plain hybrid was just as good and far faster. The gain depends on the documents,
 `make adaptive-bench` runs it on the handbook, and [docs/upgrade-progress.md](docs/upgrade-progress.md)
 has the full evidence.
 
+### 500 questions, other datasets and load
+
+| | result |
+|---|---|
+| right document in the top 5, 282 answerable questions | 99% with the reranker, 95% without |
+| answerable questions wrongly refused | 0 of 282 |
+| unanswerable questions stopped before the model | 15 of 218, the prompt has to decline the rest |
+| best chunking in a test of eight | `parent_child`, right passage first for 92% against 88% for the default |
+| FiQA, 57,638 documents | vectors alone (0.368) beat hybrid (0.342), so hybrid is not always better |
+| HNSW on 71,744 chunks | 97.6% of the exact result, about 90 times faster |
+| 100 people at once, two CPU cores | about 90 hybrid searches a second, but only 3 with the reranker |
+
+157 of the 500 questions were checked only by their author. Details, limits and commands:
+[docs/evaluation.md](docs/evaluation.md).
+
+### A fine-tuned embedding model
+
+`make train` fine-tunes the embedder on SciFact's training questions, after removing overlaps with the test
+questions. On 300 unseen questions vector search rose from 0.699 to **0.721** nDCG@10 (95% interval of the
+difference +0.007 to +0.038), and a second subject did not suffer. It is not the default: the gain shrinks to noise
+behind the reranker, and it needs its own refusal threshold. See [docs/embedding-model.md](docs/embedding-model.md).
+
 ### Answer quality
 
 `bench/ragas_bench.py` sends the same 48 questions through the whole pipeline and scores the written
@@ -255,12 +281,13 @@ you get, so batch changes into fewer pushes.
 app/        service: parsing, chunking, embeddings, fusion, retrieval, documents, cache, llm, api
 app/static/ the web page (index.html, styles.css, app.js)
 models/     int8 ONNX embedder and reranker, plus the parity report
-bench/      retrieval, handbook, Ragas and cache benchmarks, metrics, SciFact loader
-samples/    the sample handbook and its questions
+bench/      benchmarks for retrieval, answers, claims, chunking, load and other models
+train/      fine-tuning of the embedding model, with the log of the run
+samples/    the sample handbook, its questions and the 500-question set
 scripts/    model export, smoke test
 tests/      unit and SQL tests
 sql/        schema and migrations
-docs/       architecture notes, deploy guide
+docs/       architecture, evaluation, fine-tuning, permissions, deploy guide
 ```
 
 ## License

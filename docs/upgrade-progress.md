@@ -4,8 +4,8 @@
 |---|---|
 | 1. Measure and implement adaptive retrieval | Done. Opt-in, off by default, because the gain depends on the documents |
 | 2. Document lifecycle and permissions | Done. Login is optional and off by default. Needs migration 003 |
-| 3. Evidence quality and scale | Not started |
-| 4. Train and evaluate | Not started |
+| 3. Evidence quality and scale | Done, except what needs a paid model, a second reviewer or a bigger machine. See [evaluation.md](evaluation.md) |
+| 4. Train and evaluate | Done. The tuned model is better on SciFact but not the default. See [embedding-model.md](embedding-model.md) |
 
 ## Phase 1: adaptive retrieval
 
@@ -177,3 +177,29 @@ documents stored earlier get their keys the next time they are replaced.
 command line. The page of the demo does not offer replacing a document yet. `POST /ingest` stays an admin tool
 for the public collections. With login on, the reader's groups are a snapshot at the start of each request.
 
+## Phase 3: evidence quality and scale
+
+| Asked for | State |
+|---|---|
+| About 500 reviewed cases | 500 cases. 343 reviewed by SQuAD's crowd workers, 157 only by their author |
+| Claim support, page accuracy, refusal precision and recall | measured, `bench/quality_bench.py` and `bench/claims_bench.py` |
+| Faithfulness on the new set | **pending**, needs a language model: `python -m bench.quality_bench --answers 100` |
+| Flag unsupported claims before sending | `VERIFY_CLAIMS=true`, off by default |
+| SciFact, NFCorpus, FiQA | `bench/beir_bench.py`, all three run |
+| Fixed, recursive, semantic, parent-child, HNSW settings | all run |
+| Query rewriting | built, off by default, effect **pending** (needs a language model) |
+| 10, 50, 100 users, warm and cold cache | run on two cores with a stand-in model |
+| One million chunks | **not run**. The largest was 71,744 |
+
+A side effect of the load test: adaptive mode now accepts a close meaning as evidence, like the other modes, instead of
+refusing when time runs out. Phase 1's tables were made before that change. The handbook table and the refusal
+decisions were checked again and match those of rerank 20.
+
+## Phase 4: train and evaluate
+
+Training, leakage checks, export, the second index and the comparison are done, see [embedding-model.md](embedding-model.md).
+ColBERT, multimodal search, question splitting and feedback ranking were not built, and the same page says why.
+
+## Next smallest step
+
+Have a second person check the 157 handbook questions in `samples/eval/cases.jsonl`.

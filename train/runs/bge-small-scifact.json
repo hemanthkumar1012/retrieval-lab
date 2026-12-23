@@ -1,0 +1,89 @@
+{
+ "name": "bge-small-scifact",
+ "base": "BAAI/bge-small-en-v1.5",
+ "settings": {
+  "name": "bge-small-scifact",
+  "epochs": 3,
+  "batch": 16,
+  "negatives": 1,
+  "lr": 2e-05,
+  "temperature": 0.02,
+  "max_length": 256,
+  "validation": 0.1,
+  "seed": 17,
+  "steps": null
+ },
+ "threads": 2,
+ "versions": {
+  "torch": "2.5.1+cpu",
+  "transformers": "4.46.3",
+  "optimum": "1.23.3",
+  "onnxruntime": "1.20.1",
+  "datasets": "3.1.0"
+ },
+ "leakage": {
+  "train_queries": 809,
+  "test_queries": 300,
+  "pairs_before": 919,
+  "queries_with_a_test_id": 0,
+  "queries_like_a_test_query": 72,
+  "pairs_with_a_test_answer": 213,
+  "pairs_kept": 622,
+  "test_answers_used_as_a_hard_negative": 35
+ },
+ "pairs": {
+  "train": 559,
+  "validation": 63,
+  "validation_queries": 60
+ },
+ "data_sha256": "39317aa8988f3f1ba10e57964840db4aef18736c63e88df351388c33333eeabf",
+ "epochs": [
+  {
+   "epoch": 0,
+   "validation": {
+    "ndcg10": 0.8278,
+    "recall10": 0.9417
+   }
+  },
+  {
+   "epoch": 1,
+   "loss": 0.3406,
+   "validation": {
+    "ndcg10": 0.8412,
+    "recall10": 0.9417
+   },
+   "minutes": 14.0
+  },
+  {
+   "epoch": 2,
+   "loss": 0.153,
+   "validation": {
+    "ndcg10": 0.8494,
+    "recall10": 0.9417
+   },
+   "minutes": 22.8
+  },
+  {
+   "epoch": 3,
+   "loss": 0.1168,
+   "validation": {
+    "ndcg10": 0.8504,
+    "recall10": 0.9417
+   },
+   "minutes": 31.6
+  }
+ ],
+ "picked_epoch": 3,
+ "export": {
+  "dimension": 384,
+  "megabytes": 33.8,
+  "cosine_to_fp32_mean": 0.9748,
+  "cosine_to_fp32_min": 0.9584,
+  "validation_int8": {
+   "ndcg10": 0.8356,
+   "recall10": 0.9083
+  },
+  "sha256": "5935532988c5ee7bdbfbc883a7c8a35c92b147047133aa6c96b6efde2a563c38"
+ },
+ "minutes": 39.1
+}

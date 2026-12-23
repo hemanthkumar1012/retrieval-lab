@@ -4,6 +4,7 @@ from typing import AsyncIterator
 import httpx
 
 from .config import settings
+from .evidence import is_relevant
 from .fusion import Hit
 
 NOT_FOUND = "I could not find this in the documents."
@@ -38,7 +39,7 @@ def has_evidence(hits: list[Hit], mode: str) -> bool:
     if mode in RANK_ONLY_MODES:
         return True
     # adaptive retrieval settles its own evidence (app/adaptive.py), so an unknown mode is a "no"
-    return mode == "hybrid_rerank" and hits[0].score >= settings.min_rerank_score
+    return mode == "hybrid_rerank" and is_relevant(hits)
 
 
 def is_refusal(answer: str) -> bool:
@@ -55,7 +56,12 @@ class LLMError(Exception):
 
 
 def build_messages(question: str, hits: list[Hit], web: list[dict] | None = None) -> list[dict]:
-    passages = [f"({_label(h)}) {h.text}" if _label(h) else h.text for h in hits]
+    passages, given = [], set()
+    for h in hits:
+        # two small chunks can share a parent: show it once, but keep the numbering of the sources
+        text = h.text if h.parent in given else h.context
+        given.add(h.parent or h.text)
+        passages.append(f"({_label(h)}) {text}" if _label(h) else text)
     passages += [f"WEB ({w['title']}): {w['text']}" for w in web or []]
     ctx = "\n\n".join(f"[{i}] {p}" for i, p in enumerate(passages, start=1))
     return [

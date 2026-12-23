@@ -34,7 +34,7 @@ os.environ["DATABASE_URL"] = URL  # before app.db builds its pool
 
 from app import cache_pg  # noqa: E402
 from app.config import settings  # noqa: E402
-from app.db import close_pool, conn, open_pool  # noqa: E402
+from app.db import close_pool, conn, open_pool, pool  # noqa: E402
 from app.ratelimit import allow_pg  # noqa: E402
 from app.retrieval import bm25_search, dense_search_vec, lexical_search, ts_rank_search  # noqa: E402
 
@@ -52,8 +52,12 @@ def vectors():
     settings.exact_scan_below = 0  # these tests are about the HNSW path; one below covers the other
 
     # libpq applies PGOPTIONS to every new connection of this process
+    # another test module may have loaded the settings first, with a different DATABASE_URL
+    settings.database_url = pool.conninfo = URL
     os.environ["PGOPTIONS"] = f"-c search_path={TEST_SCHEMA},public -c enable_seqscan=off"
     open_pool()
+    with conn() as c:
+        assert c.execute("SELECT current_schema()").fetchone()[0] == TEST_SCHEMA
 
     rng = np.random.default_rng(0)
     out = {}

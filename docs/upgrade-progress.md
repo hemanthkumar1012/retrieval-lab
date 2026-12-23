@@ -3,9 +3,9 @@
 | Phase | Status |
 |---|---|
 | 1. Measure and implement adaptive retrieval | Done. Opt-in, off by default, because the gain depends on the documents |
-| 2. Document lifecycle and permissions | Not started |
-| 3. Evidence quality and scale | Not started |
-| 4. Train and evaluate | Not started |
+| 2. Document lifecycle and permissions | Done. Login is optional and off by default. Needs migration 003 |
+| 3. Evidence quality and scale | Done, except what needs a paid model, a second reviewer or a bigger machine. See [evaluation.md](evaluation.md) |
+| 4. Train and evaluate | Done. The tuned model is better on SciFact but not the default. See [embedding-model.md](embedding-model.md) |
 
 ## Phase 1: adaptive retrieval
 
@@ -108,12 +108,27 @@ A stand-in replaced the language model. Postgres and Redis caches were both used
 - Under load the budget can cut a rerank short, so results can differ between two identical requests.
 - The budget is a prediction made before scoring starts. A single slow ONNX call can overrun it.
 - Identifier routing was tested on only a handful of questions.
-- **Existing gate, not changed:** on 20 new, informally worded handbook questions the gate at -8 wrongly
+- **Existing gate, fixed afterwards (see below):** on 20 new, informally worded handbook questions the gate at -8 wrongly
   refused 5, in `hybrid_rerank` as well. The published "0 of 32" came from more formal questions. On SQuAD
   the gate stops almost no unanswerable question, because those are written to sound on topic. This belongs
   in phase 3.
 - An answer still being written while its document is deleted can be cached afterwards. This was so before,
   and belongs in phase 2.
+
+### Follow-up: wrong refusals
+
+The gate refused when the cross-encoder scored below -8. Now it refuses only if, in addition, no passage
+reaches 0.50 cosine similarity. A threshold of 0.55 was chosen on the 76 earlier questions, checked on 45 new
+ones, then loosened to 0.50 because a wrong refusal is worse than an extra model call, and checked once more
+on 28 questions written after that decision.
+
+| questions | wrongly refused, before | after | unanswerable stopped, before | after |
+|---|---|---|---|---|
+| first new set (0.55 was tested here, 0.50 chosen after seeing it) | 14 of 30 | 0 of 30 | 10 of 15 | 4 of 15 |
+| **second new set, written afterwards** | 13 of 20 | **0 of 20** | 8 of 8 | 4 of 8 |
+
+The cost: more unanswerable questions reach the model. How often it declines them was not measured with
+the new rule. To go back, set `MIN_DENSE_SCORE=2`.
 
 ### Rollout and rollback
 
@@ -134,7 +149,57 @@ python -m bench.adaptive_bench --squad path/to/dev-v2.0.json --limit 800   # run
 python -m bench.adaptive_bench --scifact
 ```
 
-### Next smallest task
+## Phase 2: document lifecycle and permissions
 
-Fix the false refusals on informally worded questions listed above. Then start phase 2 with content hashes
-on documents.
+| Capability | Before | Now |
+|---|---|---|
+| Replace a document | delete and upload again | `PUT /documents/{id}`, one transaction, optional `If-Match` |
+| Content hash, chunk keys, index version | missing | `documents.content_hash`, `chunks.chunk_key`, `chunks.index_version` |
+| Embedding reuse | none | unchanged chunks of the same document |
+| Repeated job | re-embedded everything | no change |
+| Answer written while its document changes | could be cached and served for an hour | stored under the old revision, never served |
+| Cache key | tenant, collection, strategy, mode | also revision, groups, models, thresholds |
+| Tenant | from the request body | from the API key when login is on |
+| Document permissions | missing | groups, filtered inside each search |
+
+**Evidence.** `tests/test_permissions.py` has 25 tests that run through the real API on Postgres, each on a new
+and on a migrated database: two tenants with the same question, people with different groups in all five
+modes with both the exact scan and HNSW, revoked keys and groups, a crash in the middle of a replacement, six
+replacements at once, and a change during an answer. Removing the permission filter, the revision, the
+groups in the cache key or the lock makes tests fail. The version of the app that was live before this change
+passes its smoke test on a migrated database.
+
+**Migration.** Run `sql/migrations/003_versions_and_permissions.sql` before deploying. It only adds things and can
+run twice. To go back, deploy the previous version and leave the new columns in place. There is no backfill:
+documents stored earlier get their keys the next time they are replaced.
+
+**Limitations.** No queue, because uploads finish inside the request. There is no login page, keys are made on the
+command line. The page of the demo does not offer replacing a document yet. `POST /ingest` stays an admin tool
+for the public collections. With login on, the reader's groups are a snapshot at the start of each request.
+
+## Phase 3: evidence quality and scale
+
+| Asked for | State |
+|---|---|
+| About 500 reviewed cases | 500 cases. 343 reviewed by SQuAD's crowd workers, 157 only by their author |
+| Claim support, page accuracy, refusal precision and recall | measured, `bench/quality_bench.py` and `bench/claims_bench.py` |
+| Faithfulness on the new set | **pending**, needs a language model: `python -m bench.quality_bench --answers 100` |
+| Flag unsupported claims before sending | `VERIFY_CLAIMS=true`, off by default |
+| SciFact, NFCorpus, FiQA | `bench/beir_bench.py`, all three run |
+| Fixed, recursive, semantic, parent-child, HNSW settings | all run |
+| Query rewriting | built, off by default, effect **pending** (needs a language model) |
+| 10, 50, 100 users, warm and cold cache | run on two cores with a stand-in model |
+| One million chunks | **not run**. The largest was 71,744 |
+
+A side effect of the load test: adaptive mode now accepts a close meaning as evidence, like the other modes, instead of
+refusing when time runs out. Phase 1's tables were made before that change. The handbook table and the refusal
+decisions were checked again and match those of rerank 20.
+
+## Phase 4: train and evaluate
+
+Training, leakage checks, export, the second index and the comparison are done, see [embedding-model.md](embedding-model.md).
+ColBERT, multimodal search, question splitting and feedback ranking were not built, and the same page says why.
+
+## Next smallest step
+
+Have a second person check the 157 handbook questions in `samples/eval/cases.jsonl`.

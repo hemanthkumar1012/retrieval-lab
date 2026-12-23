@@ -10,11 +10,12 @@ fixed set of rules (`choose_route`) then picks one of three ways to order the pa
 Raw scores from different searches are never compared with each other. Rules use only what one list
 says about itself or whether two lists agree on a rank.
 
-Skipping the reranker must not skip the question "do these passages say anything about this?". The
-/ask gate depends on a cross-encoder score, so a route that skips the rerank still scores its first
-few passages (the probe). The probe may only say yes. A low probe leads to the full rerank, and
-that decides exactly as the hybrid_rerank mode does. When scoring is impossible or runs out of time
-the evidence is "unchecked", and /ask refuses.
+Skipping the reranker must not skip the question "do these passages say anything about this?". /ask
+accepts two kinds of evidence, a cross-encoder score or a close meaning (app/evidence.py). The second is
+known from the vector search. When it is missing, a route that skips the rerank still scores its first
+few passages (the probe). The probe may only say yes: a low one leads to the full rerank, which decides
+exactly as the hybrid_rerank mode does. When neither score can be had the evidence is "unchecked", and
+/ask refuses.
 """
 
 import hashlib
@@ -28,7 +29,9 @@ from dataclasses import dataclass, field, replace
 from .config import settings
 from .db import conn
 from .embeddings import embed_query, rerank_scores
+from .evidence import is_near, is_relevant
 from .fusion import Hit, rrf
+from .index import index_name
 from .retrieval import DEFAULT_COLLECTION, dense_search_vec, lexical_search
 
 log = logging.getLogger("uvicorn.error")
@@ -110,11 +113,11 @@ def term_coverage(query: str, chunk_id: int | None, strategy: str, collection: s
         ).fetchone()
 
 
-def search_both(query: str, strategy: str, candidates: int, qvec, collection: str):
+def search_both(query: str, strategy: str, candidates: int, qvec, collection: str, groups=None):
     """Both searches at once, as in the hybrid mode: (dense, lexical, terms, matched, timings)."""
     def keywords():
         start = time.perf_counter()
-        hits = lexical_search(query, strategy, candidates, collection)
+        hits = lexical_search(query, strategy, candidates, collection, groups)
         counts = term_coverage(query, hits[0].chunk_id if hits else None, strategy, collection)
         return hits, counts, (time.perf_counter() - start) * 1000
 
@@ -123,7 +126,7 @@ def search_both(query: str, strategy: str, candidates: int, qvec, collection: st
     with ThreadPoolExecutor(max_workers=2) as pool:
         job = pool.submit(keywords)
         start = time.perf_counter()
-        dense = dense_search_vec(qvec, strategy, candidates, collection)
+        dense = dense_search_vec(qvec, strategy, candidates, collection, groups)
         dense_ms = (time.perf_counter() - start) * 1000
         lexical, (terms, matched), lexical_ms = job.result()
     return dense, lexical, terms, matched, {"dense": dense_ms, "lexical": lexical_ms}
@@ -154,7 +157,12 @@ def order_and_check(query: str, route: str, reason: str, ordered: list[Hit], poo
         return [], Decision(route, "no_candidates", "failed")
 
     start = time.perf_counter()
-    fallback, probed, probe_ok = None, 0, False
+    fallback, probed = None, 0
+    # Either score is evidence (app/evidence.py). When a passage is close in meaning, the question is
+    # settled, and running out of time for the reranker costs order, not the answer.
+    ok = is_near(ordered[:k])
+    if ok and route != "rerank":
+        return ordered[:k], Decision(route, reason, "passed")
     try:
         # a question that is going to be reranked needs the probe only to learn this machine's speed
         known_to_fit = _ms_per_passage is not None and (
@@ -164,9 +172,9 @@ def order_and_check(query: str, route: str, reason: str, ordered: list[Hit], poo
             probed = len(probe)
             # Scores of the int8 model move with the batch (by up to 0.7 when measured), so the probe
             # has to clear the threshold by more than that before it counts as a yes.
-            probe_ok = _score(query, probe)[0].score >= threshold + settings.adaptive_probe_margin
+            ok = _score(query, probe)[0].score >= threshold + settings.adaptive_probe_margin or ok
         if route != "rerank":
-            if probe_ok:
+            if ok:
                 return ordered[:k], Decision(route, reason, "passed", None, probed)
             fallback = "low_probe"
 
@@ -176,24 +184,26 @@ def order_and_check(query: str, route: str, reason: str, ordered: list[Hit], poo
         fits = len(pool) if budget <= 0 else int(left / per_passage)
         read = pool[:max(fits, 0)]
         if len(read) < len(pool) and len(read) <= probed:
-            evidence = "passed" if probe_ok else "unchecked"
+            evidence = "passed" if ok else "unchecked"
             return ordered[:k], Decision(route, reason, evidence, "budget", probed)
         scored = _score(query, read)
     except Exception as e:  # missing model file, bad input shape, out of memory: all mean no score
         log.warning("adaptive: reranker failed (%s)", type(e).__name__)
-        return ordered[:k], Decision(route, reason, "unchecked", "reranker_unavailable")
+        return ordered[:k], Decision(route, reason, "passed" if ok else "unchecked", "reranker_unavailable")
 
     complete = len(read) == len(pool)
     if not complete:
         fallback = "budget"
-    evidence = "passed" if scored[0].score >= threshold else "failed" if complete else "unchecked"
-    return (scored + pool[len(read):])[:k], Decision("rerank", reason, evidence, fallback, len(read))
+    hits = (scored + pool[len(read):])[:k]
+    evidence = "passed" if is_relevant(scored[:k]) else "failed" if complete else "unchecked"
+    return hits, Decision("rerank", reason, evidence, fallback, len(read))
 
 
 def adaptive_retrieve(query: str, strategy: str, k: int = 5, candidates: int = 50, qvec=None,
-                      collection: str = DEFAULT_COLLECTION) -> Result:
+                      collection: str = DEFAULT_COLLECTION, groups=None) -> Result:
     t0 = time.perf_counter()
-    dense, lexical, terms, matched, t = search_both(query, strategy, candidates, qvec, collection)
+    strategy = index_name(strategy)
+    dense, lexical, terms, matched, t = search_both(query, strategy, candidates, qvec, collection, groups)
 
     s = time.perf_counter()
     fused = rrf({"dense": dense, "lexical": lexical}, weights={"lexical": settings.lexical_weight})
@@ -223,6 +233,6 @@ def cache_mode() -> str:
     """The mode part of the cache scope. A changed rule or threshold gets a new scope, so answers
     built under the old settings are not served. They expire with the cache TTL."""
     parts = {name: value for name, value in settings.model_dump().items() if name.startswith("adaptive_")}
-    parts["gate"] = settings.min_rerank_score
+    parts["gate"] = [settings.min_rerank_score, settings.min_dense_score]
     parts["lexical"] = [settings.lexical_ranker, settings.lexical_weight]
     return f"{MODE}-{hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:8]}"

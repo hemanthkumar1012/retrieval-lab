@@ -56,9 +56,14 @@ the API, no build step. It is a few small ES modules (`app/static/*.js`) and han
    `chunk_terms`, so it needs no Postgres extension and runs on Supabase's free plan.
 3. **Fusion**: reciprocal rank fusion over the two candidate lists (k=60, equal weights).
 4. **Rerank**: `ms-marco-MiniLM-L-6-v2` cross-encoder (int8 ONNX) over the fused top 20.
-5. **Refuse or answer**: if the best passage scores below `MIN_RERANK_SCORE`, the app says it could
+5. **Refuse or answer**: if no passage is close in meaning (`MIN_DENSE_SCORE`) and the best one also scores
+   below `MIN_RERANK_SCORE`, the app says it could
    not find the answer and never calls the model. Otherwise the model answers from the passages, with
    an exact sentence to use when they do not help.
+
+Three more options are off by default: `VERIFY_CLAIMS` marks sentences whose numbers, words or citations the cited
+passage does not support, `QUERY_REWRITE_ENABLED` rewords a question before refusing it, and the `parent_child`
+chunker searches small passages but lets the model read the text around them.
 
 There is also an optional **adaptive** mode, off by default (`ADAPTIVE_ENABLED=true`). It skips the full
 rerank when both searches already agree, and still scores three passages so that it can refuse. See
@@ -67,7 +72,7 @@ rerank when both searches already agree, and still scores three passages so that
 Uploaded files are split by page (PDF) or heading (Word, HTML, Markdown), and chunks never cross one,
 so every citation points at a single place.
 
-Chunking strategies (`fixed_128/256/512`, `sentence_256`, `recursive_256/512`) are stored
+Chunking strategies (`fixed_128/256/512`, `sentence_256`, `recursive_256/512`, `semantic_256`, `parent_child`) are stored
 side by side in the `chunks` table, keyed by a `strategy` column, so they can be compared
 on identical data. See [docs/architecture.md](docs/architecture.md) for the design notes.
 
@@ -158,10 +163,12 @@ one known page or heading, 16 have none.
 | hybrid | 88% | 97% |
 | hybrid + rerank | **97%** | **100%** |
 
-The refusal threshold (-8) wrongly stops none of these 32 questions and none of the 300 SciFact
-queries. It stops 9 of the 16 unanswerable ones before any model call. The other 7 sound like the
-handbook ("What is the hotel limit in Singapore?") and are left to the prompt. The set is small and
-was also used to choose the threshold, so take these as a sanity check, not a score.
+The app refuses before calling the model only when both models find nothing: the cross-encoder scores
+below -8 and no passage reaches 0.50 cosine similarity. The first version used the cross-encoder alone. It
+stopped none of these 32 questions, but they are formally worded. On new questions written the way people
+type ("wine with dinner on a work trip, will you pay") it wrongly refused 27 of 50. The two-signal rule
+refuses none of them. It also lets more unanswerable questions through to the model (15 of the 23 in those
+sets), and there the prompt has to decline. The sets are small and hand-written (`samples/casual_cases.jsonl`).
 
 ### Adaptive retrieval
 
@@ -184,6 +191,28 @@ plain hybrid was just as good and far faster. The gain depends on the documents,
 `make adaptive-bench` runs it on the handbook, and [docs/upgrade-progress.md](docs/upgrade-progress.md)
 has the full evidence.
 
+### 500 questions, other datasets and load
+
+| | result |
+|---|---|
+| right document in the top 5, 282 answerable questions | 99% with the reranker, 95% without |
+| answerable questions wrongly refused | 0 of 282 |
+| unanswerable questions stopped before the model | 15 of 218, the prompt has to decline the rest |
+| best chunking in a test of eight | `parent_child`, right passage first for 92% against 88% for the default |
+| FiQA, 57,638 documents | vectors alone (0.368) beat hybrid (0.342), so hybrid is not always better |
+| HNSW on 71,744 chunks | 97.6% of the exact result, about 90 times faster |
+| 100 people at once, two CPU cores | about 90 hybrid searches a second, but only 3 with the reranker |
+
+157 of the 500 questions were checked only by their author. Details, limits and commands:
+[docs/evaluation.md](docs/evaluation.md).
+
+### A fine-tuned embedding model
+
+`make train` fine-tunes the embedder on SciFact's training questions, after removing overlaps with the test
+questions. On 300 unseen questions vector search rose from 0.699 to **0.721** nDCG@10 (95% interval of the
+difference +0.007 to +0.038), and a second subject did not suffer. It is not the default: the gain shrinks to noise
+behind the reranker, and it needs its own refusal threshold. See [docs/embedding-model.md](docs/embedding-model.md).
+
 ### Answer quality
 
 `bench/ragas_bench.py` sends the same 48 questions through the whole pipeline and scores the written
@@ -196,7 +225,7 @@ answers with [Ragas](https://docs.ragas.io). Run by the **evals** workflow with
 | answer relevancy (does it answer the question?) | 0.885 |
 | answerable questions wrongly refused | 0 of 32 |
 | unanswerable questions refused | 16 of 16 |
-| of those, stopped before calling the model | 9 |
+| of those, stopped before calling the model (with the stricter first version of the check) | 9 |
 
 31 of the 32 answers scored 1.0 for faithfulness. The other, on who approves a Rs. 25,000 refund,
 scored 0.67. Read these with care: the set is small and written for this demo, and the same model
@@ -252,12 +281,13 @@ you get, so batch changes into fewer pushes.
 app/        service: parsing, chunking, embeddings, fusion, retrieval, documents, cache, llm, api
 app/static/ the web page (index.html, styles.css, app.js)
 models/     int8 ONNX embedder and reranker, plus the parity report
-bench/      retrieval, handbook, Ragas and cache benchmarks, metrics, SciFact loader
-samples/    the sample handbook and its questions
+bench/      benchmarks for retrieval, answers, claims, chunking, load and other models
+train/      fine-tuning of the embedding model, with the log of the run
+samples/    the sample handbook, its questions and the 500-question set
 scripts/    model export, smoke test
 tests/      unit and SQL tests
 sql/        schema and migrations
-docs/       architecture notes, deploy guide
+docs/       architecture, evaluation, fine-tuning, permissions, deploy guide
 ```
 
 ## License

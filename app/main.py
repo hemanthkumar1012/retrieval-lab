@@ -8,25 +8,28 @@ from dataclasses import asdict
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import adaptive, cache, documents
+from . import adaptive, auth, cache, documents
 from .adaptive import adaptive_retrieve
+from .auth import Access
 from .cache_scope import DEFAULT_TENANT, TENANT_PATTERN
 from .chunking import STRATEGIES
 from .config import settings
 from .db import close_pool, conn, open_pool
 from .embeddings import embed_query
 from .fetch import fetch_page
-from .ingest import ingest
+from .ingest import VersionConflict, ingest
 from .llm import NOT_FOUND, LLMError, build_messages, has_evidence, is_refusal, stream_completion
 from .parsing import ParseError
 from .retrieval import DEFAULT_COLLECTION, MODES, retrieve
+from .rewrite import reword
+from .verify import annotate, check
 from .web import web_search
 
 log = logging.getLogger("uvicorn.error")
@@ -82,7 +85,21 @@ def upload_limit(request: Request):
         raise HTTPException(429, "too many uploads, try again in a minute")
 
 
-def workspace_header(x_workspace: str | None = Header(default=None)) -> str | None:
+def reader(authorization: str | None = Header(default=None)) -> Access:
+    who = auth.identify(authorization)
+    if who is None:
+        raise HTTPException(401, "unknown or revoked API key", {"WWW-Authenticate": "Bearer"})
+    return who
+
+
+def workspace_header(
+    x_workspace: str | None = Header(default=None), who: Access = Depends(reader)
+) -> str | None:
+    """The collection this request may write to: its tenant's when login is on, else its workspace."""
+    if settings.auth_enabled:
+        if who.collection is None:
+            raise HTTPException(401, "an API key is required", {"WWW-Authenticate": "Bearer"})
+        return who.collection
     if x_workspace is not None and not documents.is_workspace(x_workspace):
         raise HTTPException(400, "X-Workspace is not a workspace id")
     return x_workspace
@@ -117,25 +134,54 @@ class QueryRequest(BaseModel):
     tenant: str = Field(DEFAULT_TENANT, pattern=TENANT_PATTERN)
 
 
-def _check(req: QueryRequest):
+class AccessRequest(BaseModel):
+    # None shares the document with everyone in the tenant
+    groups: list[str] | None = Field(None, max_length=50)
+
+
+def _groups(groups: list[str] | None, who: Access) -> list[str] | None:
+    """Groups for a document. People can only share with groups they are in, or they could lock
+    themselves out or push documents at others."""
+    if groups is None:
+        return None
+    if not settings.auth_enabled:
+        raise HTTPException(400, "groups need AUTH_ENABLED")
+    try:
+        wanted = auth.clean_groups(groups)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    if not wanted or not set(wanted) <= set(who.groups or ()):
+        raise HTTPException(403, "you can only share with groups you belong to")
+    return wanted
+
+
+def _check(req: QueryRequest, who: Access):
     modes = (*MODES, adaptive.MODE) if settings.adaptive_enabled else MODES
     if req.mode not in modes:
         raise HTTPException(400, f"mode must be one of {modes}")
     if req.strategy not in STRATEGIES:
         raise HTTPException(400, f"strategy must be one of {sorted(STRATEGIES)}")
-    if not documents.is_searchable(req.collection):
+    if settings.auth_enabled:
+        # the key decides the tenant. The same answer for "not yours" and "does not exist"
+        if not who.may_search(req.collection, documents.PUBLIC_COLLECTIONS):
+            raise HTTPException(403, "this collection is not available to you")
+        if req.tenant not in (DEFAULT_TENANT, who.tenant):
+            raise HTTPException(403, "the tenant comes from the API key")
+    elif not documents.is_searchable(req.collection):
         raise HTTPException(400, "unknown collection")
     if documents.is_workspace(req.collection):
         documents.purge_expired()
 
 
-def _search(req: QueryRequest, qvec=None):
+def _search(req: QueryRequest, who: Access, qvec=None):
     """(hits, timings, adaptive decision or None)."""
     if req.mode == adaptive.MODE:
-        r = adaptive_retrieve(req.query, req.strategy, req.k, qvec=qvec, collection=req.collection)
+        r = adaptive_retrieve(
+            req.query, req.strategy, req.k, qvec=qvec, collection=req.collection, groups=who.groups
+        )
         return r.hits, r.timings, r.decision
     hits, timings = retrieve(
-        req.query, req.strategy, req.mode, req.k, qvec=qvec, collection=req.collection
+        req.query, req.strategy, req.mode, req.k, qvec=qvec, collection=req.collection, groups=who.groups
     )
     return hits, timings, None
 
@@ -173,7 +219,7 @@ def health():
         ).fetchall()
     counts = dict(rows)
     return {"ok": True, "chunks": sum(counts.values()), "collections": counts, "cache": cache.BACKEND,
-            "uploads": settings.uploads_enabled,
+            "uploads": settings.uploads_enabled and not settings.auth_enabled,
             **({"adaptive": True} if settings.adaptive_enabled else {})}
 
 
@@ -187,16 +233,55 @@ def ingest_docs(req: IngestRequest):
 
 
 @app.post("/documents", dependencies=[Depends(upload_limit)])
-def upload_document(file: UploadFile, workspace: str | None = Depends(workspace_header)):
-    """Adds a file to a private workspace, creating the workspace when none is sent."""
+def upload_document(file: UploadFile, groups: str | None = Form(None),
+                    workspace: str | None = Depends(workspace_header), who: Access = Depends(reader)):
+    """Adds a file to a private workspace, creating the workspace when none is sent. With login on it
+    goes to the key's tenant, and `groups` (comma separated) limits who may see it."""
+    allowed = _groups(groups.split(",") if groups else None, who)
+    data = _read(file)
+    try:
+        return documents.add_document(workspace or documents.new_workspace(), file.filename or "", data,
+                                      allowed_groups=allowed)
+    except ParseError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+def _read(file: UploadFile) -> bytes:
     limit = int(settings.max_upload_mb * 1024 * 1024)
     data = file.file.read(limit + 1)
     if len(data) > limit:
         raise HTTPException(413, f"The file is too large. The limit is {settings.max_upload_mb:g} MB.")
+    return data
+
+
+@app.put("/documents/{doc_id}", dependencies=[Depends(upload_limit)])
+def replace_document(doc_id: str, file: UploadFile, if_match: int | None = Header(default=None),
+                     workspace: str | None = Depends(workspace_header), who: Access = Depends(reader)):
+    """Replaces a document with a new version. Until it is stored, searches use the old one. `If-Match`
+    with the version from the document list refuses to overwrite somebody else's change."""
+    data = _read(file)
     try:
-        return documents.add_document(workspace or documents.new_workspace(), file.filename or "", data)
+        out = workspace and documents.replace_document(
+            workspace, doc_id, file.filename or "", data, who.groups, if_match)
     except ParseError as e:
         raise HTTPException(422, str(e)) from None
+    except VersionConflict:
+        raise HTTPException(409, "the document has changed since you loaded it") from None
+    if not out:
+        raise HTTPException(404, "no such document in this workspace")
+    return out
+
+
+@app.put("/documents/{doc_id}/access")
+def set_document_access(doc_id: str, req: AccessRequest, workspace: str | None = Depends(workspace_header),
+                        who: Access = Depends(reader)):
+    """Changes which groups may see a document. Takes effect on the next request."""
+    if not settings.auth_enabled:
+        raise HTTPException(400, "groups need AUTH_ENABLED")
+    allowed = _groups(req.groups, who)
+    if not documents.set_access(workspace, doc_id, who.groups, allowed):
+        raise HTTPException(404, "no such document in this workspace")
+    return {"id": doc_id, "allowed_groups": allowed}
 
 
 @app.post("/documents/page", dependencies=[Depends(upload_limit)])
@@ -212,32 +297,34 @@ async def add_page(req: PageRequest, workspace: str | None = Depends(workspace_h
 
 
 @app.get("/documents")
-def list_documents(workspace: str | None = Depends(workspace_header)):
-    return {"documents": documents.list_documents(workspace) if workspace else []}
+def list_documents(workspace: str | None = Depends(workspace_header), who: Access = Depends(reader)):
+    return {"documents": documents.list_documents(workspace, who.groups) if workspace else []}
 
 
 @app.delete("/documents/{doc_id}")
-def delete_document(doc_id: str, workspace: str | None = Depends(workspace_header)):
-    if not workspace or not documents.delete_document(workspace, doc_id):
+def delete_document(doc_id: str, workspace: str | None = Depends(workspace_header),
+                    who: Access = Depends(reader)):
+    if not workspace or not documents.delete_document(workspace, doc_id, who.groups):
         raise HTTPException(404, "no such document in this workspace")
     return {"deleted": doc_id}
 
 
 @app.post("/search", dependencies=[Depends(rate_limit)])
-def search(req: QueryRequest):
-    _check(req)
-    hits, timings, decision = _search(req)
+def search(req: QueryRequest, who: Access = Depends(reader)):
+    _check(req, who)
+    hits, timings, decision = _search(req, who)
     return {"hits": [_hit_json(h) for h in hits], "timings_ms": {k: round(v, 1) for k, v in timings.items()},
             **_route_json(decision)}
 
 
 @app.post("/ask", dependencies=[Depends(rate_limit)])
-async def ask(req: QueryRequest):
+async def ask(req: QueryRequest, who: Access = Depends(reader)):
     """Server-sent events: `meta` first (sources, timings, cache info), then
     `token` events as the model writes, then `done`. `done.refused` is true when the documents
     do not hold the answer: `no_evidence` means the model was never asked, `model` that it declined.
     The adaptive mode adds `evidence_unchecked`: the passages could not be scored, so it refuses too."""
-    await run_in_threadpool(_check, req)
+    await run_in_threadpool(_check, req, who)
+    tenant = (who.tenant or DEFAULT_TENANT) if settings.auth_enabled else req.tenant
 
     async def gen():
         t0 = time.perf_counter()
@@ -246,9 +333,12 @@ async def ask(req: QueryRequest):
         # web answers go stale, so they neither read nor fill the cache
         use_cache = req.use_cache and not req.web
         cache_mode = adaptive.cache_mode() if req.mode == adaptive.MODE else req.mode
+        version = ""
         if use_cache:
+            # read before searching, see documents.answer_version
+            version = await run_in_threadpool(documents.answer_version, req.collection, who.groups)
             hit = await run_in_threadpool(
-                cache.lookup, qvec, req.strategy, cache_mode, req.tenant, req.collection
+                cache.lookup, qvec, req.strategy, cache_mode, tenant, req.collection, version
             )
             if hit:
                 yield _sse("meta", {"cache": "hit", "similarity": hit["cache_similarity"],
@@ -257,7 +347,7 @@ async def ask(req: QueryRequest):
                 yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1)})
                 return
 
-        retrieval_job = run_in_threadpool(_search, req, qvec)
+        retrieval_job = run_in_threadpool(_search, req, who, qvec)
         web_hits, web_error = [], None
         if req.web:
             async def fetch_web():
@@ -271,16 +361,23 @@ async def ask(req: QueryRequest):
             hits, timings, decision = found
         else:
             hits, timings, decision = await retrieval_job
+        def enough() -> bool:
+            return decision.evidence == "passed" if decision else has_evidence(hits, req.mode)
+
+        reworded = False
+        if not web_hits and not enough() and (other := await reword(req.query)):
+            again = req.model_copy(update={"query": other})
+            hits, timings, decision = await run_in_threadpool(_search, again, who)
+            reworded = True
         sources = [_hit_json(h) for h in hits]
         for w in web_hits:
             sources.append({"chunk_id": None, "doc_id": w["title"], "score": 0.0, "ranks": {},
                             "text": w["text"], "web": True, "url": w["url"], "title": w["title"]})
         yield _sse("meta", {"cache": "miss", "sources": sources, "web_error": web_error,
                             "timings_ms": {k: round(v, 1) for k, v in timings.items()},
-                            **_route_json(decision)})
+                            **_route_json(decision), **({"reworded": True} if reworded else {})})
 
-        evidence = decision.evidence == "passed" if decision else has_evidence(hits, req.mode)
-        if not web_hits and not evidence:
+        if not web_hits and not enough():
             unchecked = decision is not None and decision.evidence == "unchecked"
             yield _sse("token", NOT_FOUND)
             yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -295,7 +392,8 @@ async def ask(req: QueryRequest):
                 if first is None:
                     first = (time.perf_counter() - t0) * 1000
                 parts.append(delta)
-                yield _sse("token", delta)
+                if not settings.verify_claims:
+                    yield _sse("token", delta)
         except LLMError as e:
             yield _sse("error", {"message": str(e)})
             return
@@ -314,14 +412,24 @@ async def ask(req: QueryRequest):
             yield _sse("error", {"message": "The language model returned an empty answer."})
             return
         refused = is_refusal(answer)
+        checked = {}
+        if settings.verify_claims:
+            failed = []
+            if not refused:
+                claims = check(answer, [h.context for h in hits] + [w["text"] for w in web_hits])
+                failed = [{"sentence": i, "problem": c.problem} for i, c in enumerate(claims) if c.problem]
+                answer = annotate(answer, claims)
+                checked = {"claims": {"checked": len(claims), "unsupported": failed}}
+            yield _sse("token", answer)
+            use_cache = use_cache and not failed  # do not repeat an answer that failed a check
         if use_cache and not refused and settings.llm_api_key:
             await run_in_threadpool(
                 cache.store, req.query, qvec, req.strategy, cache_mode,
-                {"answer": answer, "sources": sources}, req.tenant, req.collection,
+                {"answer": answer, "sources": sources}, tenant, req.collection, version,
             )
         yield _sse("done", {"total_ms": round((time.perf_counter() - t0) * 1000, 1),
                             "first_token_ms": round(first, 1) if first else None,
-                            "refused": refused, "reason": "model" if refused else None})
+                            "refused": refused, "reason": "model" if refused else None, **checked})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 

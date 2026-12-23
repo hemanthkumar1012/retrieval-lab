@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,7 @@ class Settings(BaseSettings):
     # scripts/export_models.py). Empty means the models/ folder at the repo root.
     models_dir: str = ""
     embed_dim: int = 384
+    embed_model: str = "bge-small-en-v1.5"  # folder in models/
 
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: str = ""
@@ -53,6 +55,11 @@ class Settings(BaseSettings):
     # (cross-encoder logit). On the sample handbook -8 refuses no answerable question and stops 9 of
     # 16 unanswerable ones before any model call; the prompt handles the rest (bench/handbook_bench.py).
     min_rerank_score: float = -8.0
+    # ...and none of the passages is close in meaning either. The cross-encoder scores slang such as
+    # "is booze covered" near its minimum, the embedder does not. A wrong refusal is
+    # worse than one extra model call, and the model can still decline, so this leans towards yes
+    # (docs/upgrade-progress.md).
+    min_dense_score: float = 0.50
 
     # Adaptive retrieval (app/adaptive.py): an extra mode="adaptive" that skips most reranking.
     # Off by default, and the other modes behave the same either way.
@@ -66,6 +73,18 @@ class Settings(BaseSettings):
     adaptive_probe_margin: float = 1.0
     adaptive_rerank_depth: int = 20
     adaptive_rerank_budget_ms: float = 1500.0  # 0 means no limit
+
+    # API keys, tenants and document permissions (app/auth.py). Off keeps the open demo: visitors get
+    # private workspaces, and nobody has to log in.
+    auth_enabled: bool = False
+    max_tenant_docs: int = 1000
+
+    # Checks each sentence of an answer against the passages it cites (app/verify.py) and marks the ones
+    # that fail. The answer is then sent in one piece, after the model has finished.
+    verify_claims: bool = False
+    # When nothing relevant is found, ask the model once to reword the question and search again before
+    # refusing (app/rewrite.py). Costs one short model call per would-be refusal.
+    query_rewrite_enabled: bool = False
 
     # visitor uploads: private to a random workspace id and deleted after the TTL
     uploads_enabled: bool = True
@@ -81,6 +100,11 @@ class Settings(BaseSettings):
     admin_token: str = ""
     rate_limit_per_minute: int = 30  # per client IP on /search and /ask; 0 disables
     cors_origins: str = ""  # comma-separated; only needed if a separate frontend calls the API
+
+    @field_validator("embed_model")
+    @classmethod
+    def _empty_means_default(cls, value: str) -> str:
+        return value or cls.model_fields["embed_model"].default
 
 
 settings = Settings()

@@ -49,6 +49,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(main.cache, "lookup", lambda *a: f.lookups.append(a) or f.cached)
     monkeypatch.setattr(main.cache, "store", lambda *a: f.stored.append(a))
     monkeypatch.setattr(main.documents, "purge_expired", lambda: 0)
+    monkeypatch.setattr(main.documents, "answer_version", lambda *a: "7-abc")
     monkeypatch.setattr(settings, "rate_limit_per_minute", 0)
     monkeypatch.setattr(settings, "llm_api_key", "test")
     return f
@@ -198,3 +199,68 @@ def test_health_mentions_adaptive_only_when_on(client, fake, monkeypatch):
     assert set(client.get("/health").json()) == {"ok", "chunks", "collections", "cache", "uploads"}
     monkeypatch.setattr(settings, "adaptive_enabled", True)
     assert client.get("/health").json()["adaptive"] is True
+
+
+# ---- claim checks and rewording: off by default
+
+def test_verification_marks_a_wrong_number_and_does_not_cache_it(client, fake, monkeypatch):
+    fake.reply = ["Hotels cost ", "Rs. 6,500 [1]. ", "Hotels in Pune cost Rs. 9,000 [1]."]
+    monkeypatch.setattr(settings, "verify_claims", True)
+    events = ask(client)
+    assert [name for name, _ in events] == ["meta", "token", "done"]  # one piece, after checking
+    assert events[1][1].endswith("Rs. 9,000 [1]. (not confirmed by the cited passage)")
+    assert events[-1][1]["claims"] == {"checked": 2, "unsupported": [{"sentence": 1, "problem": "number"}]}
+    assert not fake.stored
+
+    fake.reply = ["Hotels cost Rs. 6,500 [1]."]
+    assert ask(client)[-1][1]["claims"]["unsupported"] == [] and fake.stored
+    fake.reply = [NOT_FOUND]
+    assert "claims" not in ask(client)[-1][1]
+
+
+def test_rewording_gives_one_second_chance(client, fake, monkeypatch):
+    bad, good = replace(HIT, score=settings.min_rerank_score - 1), HIT
+
+    def retrieve(query, *a, **kw):
+        fake.retrieved.append(query)
+        return [replace(good if query == "formal words" else bad)], {"total": 1.0}
+
+    monkeypatch.setattr(main, "retrieve", retrieve)
+    answers = iter(["formal words"])
+
+    async def reword(question):
+        return next(answers, None)
+
+    monkeypatch.setattr(main, "reword", reword)
+    events = ask(client)
+    assert fake.retrieved == ["hotel limit?", "formal words"]
+    assert events[0][1]["reworded"] is True and events[-1][1]["refused"] is False
+    assert "Question: hotel limit?" in fake.prompts[0][1]["content"]
+    # nothing better: refuse as before
+    events = ask(client)
+    assert events[-1][1]["reason"] == "no_evidence" and "reworded" not in events[0][1]
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ('"alcohol reimbursement policy"', "alcohol reimbursement policy"), ("is booze covered", None),
+    ("", None), ("x" * 400, None)])
+def test_reworded_questions_are_checked(monkeypatch, reply, expected):
+    import asyncio
+
+    from app import rewrite
+
+    async def stream(messages):
+        yield reply
+
+    monkeypatch.setattr(rewrite, "stream_completion", stream)
+    monkeypatch.setattr(settings, "llm_api_key", "x")
+    assert asyncio.run(rewrite.reword("Is booze covered")) is None  # off by default
+    monkeypatch.setattr(settings, "query_rewrite_enabled", True)
+    assert asyncio.run(rewrite.reword("Is booze covered")) == expected
+
+    async def broken(messages):
+        raise rewrite.LLMError("quota")
+        yield
+
+    monkeypatch.setattr(rewrite, "stream_completion", broken)
+    assert asyncio.run(rewrite.reword("Is booze covered")) is None

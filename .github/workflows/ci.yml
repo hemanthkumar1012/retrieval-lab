@@ -49,7 +49,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-ci.txt
       - run: pip install -r requirements-ci.txt
-      - run: pytest -q tests/test_sql_integration.py
+      - run: pytest -q tests/test_sql_integration.py tests/test_permissions.py
 
   # Vercel functions are limited to 500 MB (dependencies + code + models). Fail well before.
   bundle:

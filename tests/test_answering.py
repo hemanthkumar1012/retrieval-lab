@@ -27,3 +27,10 @@ def test_the_model_is_told_where_a_passage_comes_from():
     assert "[1] (Leave Policy, Sick leave) text" in user
     assert "[2] (Travel, page 2) text" in user
     assert "[3] text" in user
+
+
+def test_a_close_meaning_keeps_an_informal_question_alive():
+    low = settings.min_rerank_score - 1
+    assert has_evidence([hit(low), hit(low, similarity=settings.min_dense_score + 0.01)], "hybrid_rerank")
+    assert not has_evidence([hit(low, similarity=settings.min_dense_score - 0.01)], "hybrid_rerank")
+    assert not has_evidence([hit(low)], "hybrid_rerank")  # found by keywords only

@@ -138,6 +138,24 @@ def test_known_speed_saves_the_probe(model, monkeypatch):
     assert got[0].chunk_id == 9 and (d.evidence, d.fallback) == ("passed", None)
 
 
+def test_a_close_meaning_is_evidence_without_the_reranker(model, monkeypatch):
+    """The refusal rule accepts either score, and the cosine is known before any reranking."""
+    pool = hits(*range(1, 21))
+    pool[2].similarity = settings.min_dense_score + 0.1
+    got, d = order_and_check("q", "hybrid", "agreement", pool, pool, 5)
+    assert (d.evidence, d.reranked, model.calls) == ("passed", 0, [])  # the probe is not needed either
+
+    model.error = FileNotFoundError("model.onnx")
+    assert order_and_check("q", "rerank", "x", pool, pool, 5)[1].evidence == "passed"
+    model.error, model.seconds = None, 1.0  # far too slow
+    d = order_and_check("q", "rerank", "x", pool, pool, 5)[1]
+    assert (d.evidence, d.fallback) == ("passed", "budget")
+
+    # it has to be one of the passages that are returned
+    pool[2].similarity, pool[9].similarity = None, 0.9
+    assert order_and_check("q", "rerank", "x", pool, pool, 5)[1].evidence == "unchecked"
+
+
 def test_nothing_found(model):
     got, d = order_and_check("q", "rerank", "short_query", [], [], 5)
     assert got == [] and d.evidence == "failed" and model.calls == []

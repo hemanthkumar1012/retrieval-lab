@@ -48,6 +48,23 @@ password. It travels in a header or request body, never in a URL, so it does not
 browser history or a shared link. Documents expire after 24 hours and expired ones are deleted before
 any workspace is read. A real product would tie the workspace to a signed-in user instead.
 
+**Replacing a document.** `PUT /documents/{id}` stores a new version under the same id. Embedding happens
+first and changes nothing. One transaction then removes the chunks that are gone, adds the new ones and
+leaves the rest alone, so a search sees the whole old version or the whole new one. Chunks have a key made
+from their text and place, and an unchanged chunk keeps its row and its embedding if the model, the text
+preparation and the chunker are the same. Embeddings are reused only within the same document. There is no
+queue: a document is small enough to finish inside the request, and a retry of the same job does nothing.
+
+**Corpus revisions.** A trigger raises a counter for the collection whenever its documents change in any way.
+`/ask` reads it before searching and puts it in the cache scope with the reader's groups, the models and the
+thresholds. If a document changes while an answer is being written, the answer is stored under the old
+revision, where nobody looks. Before this, such an answer could be served for up to an hour.
+
+**Permissions (optional).** With `AUTH_ENABLED=true` an API key decides the tenant and the groups, and a tenant
+field in the body can only be refused, never obeyed. A document can be limited to groups. The filter is part of
+the SQL of each search, before ranking, and BM25 counts only visible documents, so neither results nor scores
+give away that a hidden one exists. Keys are looked up on every request, so revoking works at once.
+
 **Light parsers instead of Unstructured.** Unstructured was the first choice. With only its Word
 support the install grew from 217 MB to 580 MB, and a Vercel function may have 500 MB. pypdf,
 python-docx and lxml cover the same formats in about 20 MB. What is lost: OCR for scans and table
@@ -58,17 +75,32 @@ that a sentence running over a page break is split. The heading is repeated in e
 section, which also helps retrieval.
 
 **Two chances to say no.** Before the model is called, the best passage must score at least
-`MIN_RERANK_SCORE` with the cross-encoder, which reads question and passage together. That stops
+`MIN_RERANK_SCORE` with the cross-encoder or be close in meaning (`MIN_DENSE_SCORE`). That stops
 unrelated questions for free. Questions that sound right but have no answer get past it, so the
 prompt also gives the model an exact sentence to refuse with. Refusals are never cached.
 
 **Skipping the reranker without skipping the check.** The refusal gate needs a cross-encoder score, so
 an adaptive mode that merely returned the hybrid order would switch refusals off. Confident routes
-therefore score three passages. Those scores may only approve: a low one triggers the normal full
+therefore look at both kinds of evidence: a passage that is close in meaning is enough, and
+otherwise three passages are scored. Those scores may only approve: a low one triggers the normal full
 rerank, which decides exactly as `hybrid_rerank` does. If scoring fails or runs out of time, the evidence
 is `unchecked` and the app refuses. Adaptive answers have their own cache scope, which includes a hash
 of the thresholds. The time budget is checked before scoring starts, because a running ONNX call
 cannot be interrupted.
+
+**Checking an answer sentence by sentence (optional).** With `VERIFY_CLAIMS=true` the answer is buffered, because a
+sentence that has been streamed cannot be taken back. Plain rules then compare each sentence with the passages it
+cites: numbers, words, and whether the citation exists. They were chosen over a second model call because they
+are free, repeatable and quick, and their blind spot (meaning) is documented in [evaluation.md](evaluation.md).
+
+**Small passages to search, larger ones to read.** `parent_child` stores the surrounding 512 tokens next to each
+128-token chunk in `chunks.parent`. Search and citations use the small one, the prompt gets the large one, once
+even if several of its children were found.
+
+**One index per embedding model.** Vectors of two models cannot be compared. Another model's chunks are stored under
+`strategy@model`, so both indexes exist side by side and `EMBED_MODEL` switches the query model and the index in one
+step, and back. Replacing a document removes its chunks from the other indexes, since missing is better than
+outdated.
 
 **Fetching pages safely.** `app/fetch.py` opens addresses that visitors type, so it only connects to
 public IPv4 addresses on ports 80 and 443. It connects to the address it checked instead of
@@ -92,7 +124,7 @@ computing recall, MRR and nDCG.
 next to the documents (`semantic_cache`, `rate_limits`), so the live demo needs no Redis. Redis
 stays supported through `REDIS_URL`; `app/cache.py` picks the backend at startup.
 
-**Semantic cache scope.** Entries are keyed by collection, chunking strategy and retrieval mode as well
+**Semantic cache scope.** Entries are keyed by tenant, collection, chunking strategy, retrieval mode and version (see corpus revisions) as well
 as by query embedding, so changing the retrieval configuration never serves a stale answer
 from a different one. Lookup is a linear scan over at most 2000 entries; beyond that it
 should become an ANN index.
@@ -122,5 +154,7 @@ breakdown so regressions can be pinned to a stage.
 - The rate limiter is a fixed window per client IP and fails open if the cache database is down.
 - On a serverless host the first request after idle pays for loading the models.
 - Scanned PDFs have no text layer and are rejected. Multi-column PDFs can come out in the wrong order.
-- The refusal threshold was chosen on 48 hand-written questions, 16 of them unanswerable.
+- The refusal thresholds were chosen on fewer than 150 hand-written questions, and they belong to the
+  default embedding model. Another model needs its own.
+- The claim checks cannot see a reversed meaning.
 - Uploads are embedded inside the request, so one document is limited to 250 chunks.

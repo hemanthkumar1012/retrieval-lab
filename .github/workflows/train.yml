@@ -1,0 +1,61 @@
+name: train
+
+# Fine-tunes the embedding model on SciFact's training split, then compares it with the original through
+# the app: SciFact (unseen queries), NFCorpus (another subject) and this repo's own 500 questions.
+# Actions tab -> train -> Run workflow. Free on a public repo, no keys needed. The model is an artifact of
+# the run and is not committed: see docs/embedding-model.md for why.
+on:
+  workflow_dispatch:
+    inputs:
+      epochs:
+        default: "3"
+      seed:
+        default: "17"
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q --extra-index-url https://download.pytorch.org/whl/cpu -r train/requirements.txt
+      - name: train and export
+        env:
+          EPOCHS: ${{ inputs.epochs || '3' }}
+          SEED: ${{ inputs.seed || '17' }}
+        run: python -m train.train_embedder --epochs "$EPOCHS" --seed "$SEED"
+      - name: start the app with both models
+        run: |
+          cp .env.example .env
+          docker compose up -d --build
+      - name: original model
+        run: |
+          docker compose exec -T api python -m bench.beir_bench scifact
+          docker compose exec -T api python -m bench.beir_bench nfcorpus
+          docker compose exec -T api python -m bench.quality_bench
+      - name: second index for the new model
+        run: docker compose exec -T api python -m app.index build bge-small-scifact
+      - name: new model
+        run: |
+          docker compose exec -T -e EMBED_MODEL=bge-small-scifact api python -m bench.beir_bench scifact
+          docker compose exec -T -e EMBED_MODEL=bge-small-scifact api python -m bench.beir_bench nfcorpus
+          docker compose cp api:/srv/bench/results/quality_hybrid_rerank.md quality_original.md
+          docker compose exec -T -e EMBED_MODEL=bge-small-scifact api python -m bench.quality_bench
+      - name: compare
+        run: |
+          docker compose exec -T api python -m bench.compare_models scifact bge-small-scifact
+          docker compose exec -T api python -m bench.compare_models nfcorpus bge-small-scifact
+          docker compose exec -T api python -m app.index drop bge-small-scifact
+          mkdir -p results
+          docker compose cp api:/srv/bench/results/. results/
+          cp quality_original.md train/runs/*.json results/
+          cat results/compare_*.md results/beir_*.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bge-small-scifact
+          path: |
+            results
+            models/bge-small-scifact

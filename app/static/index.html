@@ -188,10 +188,10 @@
     </div>
     <div class="card">
       <div class="card-head"><h2>Knowing when to say no</h2></div>
-      <p class="lede small">Questions are refused when even the best passage scores too low with the reranker, before the language model is called.</p>
+      <p class="lede small">Before the language model is called, a question is refused only if both the reranker and the vector search find nothing close to it.</p>
       <div class="facts">
-        <div><b>0</b><span>of 332 answerable questions wrongly stopped (300 SciFact, 32 handbook)</span></div>
-        <div><b>9 / 16</b><span>unanswerable questions stopped. The rest sound like the handbook and are left to the model to refuse</span></div>
+        <div><b>0</b><span>of 402 answerable questions wrongly stopped (300 SciFact, 102 about the handbook, 70 of them in everyday words)</span></div>
+        <div><b>15 / 47</b><span>unanswerable questions stopped at this step. The rest go to the model, which is told to refuse</span></div>
       </div>
     </div>
   </section>

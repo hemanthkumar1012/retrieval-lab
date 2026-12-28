@@ -23,6 +23,7 @@ from .chunking import STRATEGIES
 from .config import settings
 from .db import close_pool, conn, open_pool
 from .embeddings import embed_query
+from .explain import explain
 from .fetch import fetch_page
 from .ingest import VersionConflict, ingest
 from .llm import (
@@ -140,6 +141,10 @@ class QueryRequest(BaseModel):
     web: bool = False
     # cached answers are never shared across tenants (see cache_scope.py)
     tenant: str = Field(DEFAULT_TENANT, pattern=TENANT_PATTERN)
+
+
+class ExplainRequest(QueryRequest):
+    chunk_id: int = Field(ge=1, le=2**63 - 1)
 
 
 class AccessRequest(BaseModel):
@@ -323,6 +328,16 @@ def search(req: QueryRequest, who: Access = Depends(reader)):
     hits, timings, decision = _search(req, who)
     return {"hits": [_hit_json(h) for h in hits], "timings_ms": {k: round(v, 1) for k, v in timings.items()},
             **_route_json(decision)}
+
+
+@app.post("/explain", dependencies=[Depends(rate_limit)])
+def explain_passage(req: ExplainRequest, who: Access = Depends(reader)):
+    """The BM25 arithmetic behind one passage of a search result, word by word."""
+    _check(req, who)
+    out = explain(req.query, req.chunk_id, req.strategy, req.collection, who.groups)
+    if out is None:
+        raise HTTPException(404, "no such passage in this collection")
+    return out
 
 
 @app.post("/ask", dependencies=[Depends(rate_limit)])

@@ -16,6 +16,9 @@ Search in one of three places:
 - **Company handbook:** a sample set of four files (PDF, Word, HTML, Markdown) from an invented company.
 - **Science papers:** 5,183 abstracts from BEIR SciFact, the set used for the benchmark.
 
+Press *Why this passage?* under any result to see the BM25 sum behind it: what each word of the question
+added, how rare it is, and how the two lists were joined (`app/explain.py`).
+
 Watch each stage's time, then open *Compare modes* to see how meaning search, keyword search, fusion
 and reranking order the same results. The *Benchmarks* page charts the measured results below.
 Questions about the public sets have shareable links (`/?q=...&mode=hybrid`), and keys `/` and `1` to
@@ -226,6 +229,9 @@ answers with [Ragas](https://docs.ragas.io). Run by the **evals** workflow with
 | answerable questions wrongly refused | 0 of 32 |
 | unanswerable questions refused | 16 of 16 |
 | of those, stopped before calling the model (with the stricter first version of the check) | 9 |
+
+These numbers are from before the refusal rule changed on 23 December. The rule now lets more unanswerable
+questions through to the model, so the refusal rows have to be measured again.
 
 31 of the 32 answers scored 1.0 for faithfulness. The other, on who approves a Rs. 25,000 refund,
 scored 0.67. Read these with care: the set is small and written for this demo, and the same model

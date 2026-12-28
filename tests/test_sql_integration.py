@@ -35,6 +35,7 @@ os.environ["DATABASE_URL"] = URL  # before app.db builds its pool
 from app import cache_pg  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import close_pool, conn, open_pool, pool  # noqa: E402
+from app.explain import explain  # noqa: E402
 from app.ratelimit import allow_pg  # noqa: E402
 from app.retrieval import bm25_search, dense_search_vec, lexical_search, ts_rank_search  # noqa: E402
 
@@ -142,6 +143,15 @@ def test_bm25_matches_the_formula(vectors):
     assert got.keys() == {"b1", "b2"}
     for doc in got:
         assert got[doc] == pytest.approx(score(doc, ["alpha", "beta"]))
+
+    # the working shown to visitors must add up to the score the search really used
+    for h in bm25_search("alpha beta zeta", "x", 5, "bm"):
+        why = explain("alpha beta zeta", h.chunk_id, "x", "bm")
+        assert why["total"] == pytest.approx(h.score, abs=0.001)
+        counts = {w["word"]: w["passages_with_word"] for w in why["words"]}
+        assert counts == {"alpha": 2, "beta": 1, "zeta": 0}
+        assert why["passages"] == 3 and why["length"] == len(words[h.doc_id])
+    assert explain("alpha", h.chunk_id, "x", "another collection") is None
 
     # deleting a document takes its postings along, so the statistics stay right
     with conn() as c:

@@ -549,8 +549,8 @@ function rememberQuery(query) {
   history.replaceState(null, "", url);
 }
 
-/** Earlier versions kept only the question, without the collection it was asked in. */
-const recent = () => store.get(HISTORY_KEY, []).map((r) => (typeof r === "string" ? { q: r } : r));
+/** Earlier versions kept only the question. Without its collection it could run in the wrong one, so skip those. */
+const recent = () => store.get(HISTORY_KEY, []).filter((r) => r?.q && r.in);
 
 function renderHistory() {
   const list = recent();
@@ -558,9 +558,18 @@ function renderHistory() {
   box.hidden = list.length === 0;
   box.replaceChildren(
     el("span", {}, "Recent"),
-    ...list.map((r) => el("button", { type: "button", "data-q": r.q, "data-in": r.in ?? "", title: r.q }, r.q)),
+    ...list.map((r) => el("button", { type: "button", "data-q": r.q, "data-in": r.in, title: r.q }, r.q)),
     el("button", { type: "button", class: "clear", id: "clear-history" }, "Clear"),
   );
+}
+
+/** An answer from the visitor's own files goes off the screen when one of those files is deleted. */
+function forgetPrivateAnswer() {
+  if (!lastCollection || lastCollection === "scifact" || lastCollection === "handbook") return;
+  currentRun++;
+  controller?.abort();
+  $("go").disabled = false;
+  $("results").hidden = true;
 }
 
 async function copyLink() {
@@ -601,6 +610,7 @@ export function initSearch() {
 
   for (const id of ["answer", "compare"]) $(`tab-${id}`).addEventListener("click", () => showTab(id));
   $("share").addEventListener("click", copyLink);
+  document.addEventListener("document-deleted", forgetPrivateAnswer);
   new ResizeObserver(drawLines).observe($("board"));
   bindCitations();
   renderHistory();

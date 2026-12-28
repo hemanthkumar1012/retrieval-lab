@@ -97,7 +97,9 @@ async function refresh() {
 async function removeDoc(doc) {
   try {
     const res = await fetch(`/documents/${encodeURIComponent(doc.id)}`, { method: "DELETE", headers: headers() });
-    status(res.ok || res.status === 404 ? `Deleted ${doc.title}.` : "Could not delete that document. Try again.", !res.ok);
+    const gone = res.ok || res.status === 404;
+    status(gone ? `Deleted ${doc.title}.` : "Could not delete that document. Try again.", !gone);
+    if (gone) document.dispatchEvent(new Event("document-deleted"));
   } catch {
     status("Could not delete that document. Try again.", true);
   }

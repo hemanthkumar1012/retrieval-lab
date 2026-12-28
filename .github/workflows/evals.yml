@@ -9,6 +9,9 @@ on:
       model:
         description: a current Gemini model your key can use
         required: true
+      judge:
+        description: another model to score the answers, so the writer does not mark its own work
+        default: ""
       pause:
         description: seconds between questions (raise it if the key hits its rate limit)
         default: "12"
@@ -47,6 +50,7 @@ jobs:
           LLM_BASE_URL: https://generativelanguage.googleapis.com/v1beta/openai
           LLM_MODEL: ${{ inputs.model }}
           LLM_REASONING_EFFORT: low
+          JUDGE_MODEL: ${{ inputs.judge }}
           PAUSE: ${{ inputs.pause }}
         run: python -m bench.ragas_bench --pause "$PAUSE"
       - run: cat bench/results/ragas.md >> "$GITHUB_STEP_SUMMARY"

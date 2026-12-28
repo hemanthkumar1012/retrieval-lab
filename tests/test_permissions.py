@@ -324,6 +324,24 @@ def test_hidden_documents_do_not_change_scores(app, people):
     assert score() == before
 
 
+def test_the_explanation_keeps_hidden_documents_hidden(app, people):
+    upload(app, "salary bands", people["hr"], groups="hr")
+    upload(app, "salary day is friday", people["dev"])
+
+    def why(chunk_id, person):
+        body = {"query": "salary", "collection": "tn_acme", "chunk_id": chunk_id}
+        return app.http.post("/explain", json=body, headers=person)
+
+    r = app.http.post("/search", json={"query": "salary", "collection": "tn_acme"}, headers=people["hr"])
+    ids = {h["text"]: h["chunk_id"] for h in r.json()["hits"]}
+    assert why(ids["salary bands"], people["hr"]).status_code == 200
+    assert why(ids["salary bands"], people["dev"]).status_code == 404
+    assert why(ids["salary bands"], people["other"]).status_code == 403
+    # not even the counts give away that another document has the word
+    seen = why(ids["salary day is friday"], people["dev"]).json()
+    assert seen["passages"] == 1 and seen["words"][0]["passages_with_word"] == 1
+
+
 def test_the_body_cannot_choose_the_tenant(app, people):
     body = {"query": "q", "collection": "handbook", "tenant": "globex"}
     assert app.http.post("/search", json=body, headers=people["hr"]).status_code == 403

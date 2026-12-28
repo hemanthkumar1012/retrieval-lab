@@ -154,13 +154,79 @@ function renderTrace(timings) {
   $("trace").replaceChildren(bar, legend);
 }
 
+/* ---------- why this passage ---------- */
+
+const times = (n) => (n === 1 ? "once" : `${n} times`);
+
+/** The keyword score as one bar per question word, then how the two lists were joined. */
+function whyPanel(why, ranks) {
+  const top = Math.max(...why.words.map((w) => w.score), 0.001);
+  const rows = why.words.map((w) =>
+    el(
+      "li",
+      { class: w.score ? "" : "absent" },
+      el("b", {}, w.word),
+      el("span", { class: "why-bar", "aria-hidden": "true" }, el("i", { style: `--w:${((w.score / top) * 100).toFixed(1)}%` })),
+      el("span", { class: "why-score" }, w.score ? `+${w.score.toFixed(2)}` : "0"),
+      el(
+        "small",
+        {},
+        w.score
+          ? `Here ${times(w.in_passage)}. Found in ${w.passages_with_word.toLocaleString()} of ${why.passages.toLocaleString()} passages.`
+          : "Not in this passage.",
+      ),
+    ),
+  );
+  const joined = Object.entries(ranks).map(([name, rank]) => `1/(${why.rrf_k} + ${rank}) for ${CHIP_LABELS[name]} #${rank}`);
+  const total = Object.values(ranks).reduce((sum, rank) => sum + 1 / (why.rrf_k + rank), 0);
+  return el(
+    "div",
+    { class: "why" },
+    el("p", {}, el("strong", {}, `Keyword score (BM25): ${why.total.toFixed(2)}`)),
+    rows.length ? el("ul", {}, ...rows) : el("p", {}, "The question has no searchable words."),
+    el("p", {}, `Rare words add more. This passage has ${why.length} words that count, the average is ${Math.round(why.average_length)}. Longer passages score a little lower.`),
+    ...(joined.length > 1 ? [el("p", {}, `Joining both lists: ${joined.join(" + ")} = ${total.toFixed(4)}.`)] : []),
+  );
+}
+
+function whyButton(hit, query, collection) {
+  const button = el("button", { type: "button", class: "source-toggle", "aria-expanded": "false" }, "Why this passage?");
+  let panel = null;
+  button.addEventListener("click", async () => {
+    if (!panel) {
+      button.disabled = true;
+      try {
+        const res = await fetch("/explain", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ query, collection, chunk_id: hit.chunk_id }),
+        });
+        if (!res.ok) throw new Error(await httpError(res));
+        panel = whyPanel(await res.json(), hit.ranks ?? {});
+        panel.hidden = true;
+        button.after(panel);
+      } catch (err) {
+        button.textContent = `${err.message || "That did not work."} Try again`;
+        return;
+      } finally {
+        button.disabled = false;
+      }
+    }
+    panel.hidden = !panel.hidden;
+    button.setAttribute("aria-expanded", String(!panel.hidden));
+    button.textContent = panel.hidden ? "Why this passage?" : "Hide the working";
+  });
+  return button;
+}
+
 /* ---------- sources ---------- */
 
 /** "Travel and Expense Policy", or the bare id for documents stored without a title. */
 const docName = (hit) => hit.title || `Document ${hit.doc_id}`;
 const docPlace = (hit) => (hit.page ? `Page ${hit.page}` : hit.section);
 
-function sourceCard(hit, i, terms) {
+function sourceCard(hit, i, query) {
+  const terms = searchTerms(query);
   const chips = Object.entries(hit.ranks ?? {}).map(([name, rank]) => {
     const stage = STAGES[name];
     return el("span", { class: "chip", style: `--c:${stage.color}`, title: `Ranked #${rank} by ${stage.label.toLowerCase()}` }, `${CHIP_LABELS[name]} #${rank}`);
@@ -190,12 +256,12 @@ function sourceCard(hit, i, terms) {
     });
     card.append(toggle);
   }
+  if (hit.chunk_id) card.append(whyButton(hit, query, lastCollection));
   return card;
 }
 
 function renderSources(hits, query) {
-  const terms = searchTerms(query);
-  $("sources").replaceChildren(...hits.map((hit, i) => sourceCard(hit, i, terms)));
+  $("sources").replaceChildren(...hits.map((hit, i) => sourceCard(hit, i, query)));
 }
 
 function bindCitations() {

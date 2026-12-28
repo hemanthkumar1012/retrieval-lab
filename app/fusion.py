@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field, replace
 
+RRF_K = 60  # damps the lead of the very first places
+
 
 @dataclass
 class Hit:
@@ -20,7 +22,7 @@ class Hit:
         return self.parent or self.text
 
 
-def rrf(lists: dict[str, list[Hit]], k: int = 60, weights: dict[str, float] | None = None) -> list[Hit]:
+def rrf(lists: dict[str, list[Hit]], k: int = RRF_K, weights: dict[str, float] | None = None) -> list[Hit]:
     """Reciprocal rank fusion. Scores are on different scales between
     cosine and BM25, so fuse on rank instead of raw score."""
     weights = weights or {}

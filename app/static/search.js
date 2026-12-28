@@ -51,7 +51,10 @@ let compareFor = ""; // the collection and query the comparison board currently 
 /* ---------- text helpers ---------- */
 
 function searchTerms(query) {
-  return [...new Set(query.toLowerCase().match(/[a-z0-9]+/g) ?? [])].filter((w) => w.length > 2 && !STOPWORDS.has(w));
+  const words = query.toLowerCase().match(/[a-z0-9]+(?:-[a-z0-9]+)*/g) ?? [];
+  // "KS-5003" is marked as a whole where it occurs, and "ten-year" also by its parts
+  const all = words.flatMap((w) => (w.includes("-") ? [w, ...w.split("-")] : [w]));
+  return [...new Set(all)].filter((w) => w.length > 2 && !STOPWORDS.has(w));
 }
 
 /** Text with the query's words wrapped in <mark>, built from nodes so passage text is never parsed as HTML. */
@@ -78,19 +81,20 @@ function cleanLatex(text) {
   );
 }
 
+const citeButton = (n) => el("button", { type: "button", class: "cite", "data-n": n, "aria-label": `Passage ${n}` }, n);
+
 /** Inline formatting: **bold** and [n] citations that point at the numbered source cards. */
 function inline(text) {
   const frag = document.createDocumentFragment();
-  // [2] and also [2, 3], which the model writes when several passages back one claim
-  for (const part of text.split(/(\*\*[^*]+\*\*|\[\d+(?:\s*,\s*\d+)*\])/)) {
+  // [2] and also [2, 3], which the model writes when several passages back one claim. A full stop or
+  // comma stays with the citation before it, so it cannot start the next line.
+  for (const part of text.split(/(\*\*[^*]+\*\*|(?:\[\d+(?:\s*,\s*\d+)*\])+[.,;:!?)]*)/)) {
     if (!part) continue;
-    const cites = /^\[(\d+(?:\s*,\s*\d+)*)\]$/.exec(part);
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      frag.append(el("strong", {}, part.slice(2, -2)));
-    } else if (cites) {
-      for (const n of cites[1].split(/\s*,\s*/)) {
-        frag.append(el("button", { type: "button", class: "cite", "data-n": n, "aria-label": `Passage ${n}` }, n));
-      }
+    if (/^\*\*[^*]+\*\*$/.test(part)) {
+      frag.append(el("strong", {}, inline(part.slice(2, -2))));
+    } else if (/^\[\d/.test(part)) {
+      const [, cites, after] = /^(.*\])(.*)$/.exec(part);
+      frag.append(el("span", { class: "cites" }, ...cites.match(/\d+/g).map(citeButton), after));
     } else {
       frag.append(part);
     }
@@ -98,30 +102,35 @@ function inline(text) {
   return frag;
 }
 
-const BULLET = /^\s*[-*•]\s+/;
+const LINE = { heading: /^\s*#{1,6}\s+/, bullet: /^\s*[-*•]\s+/, number: /^\s*\d+[.)]\s+/ };
 
-function bulletList(lines) {
-  return el("ul", {}, ...lines.map((l) => el("li", {}, inline(l.replace(BULLET, "")))));
-}
-
-/** Just enough markdown for what the model returns: paragraphs and bullet lists. */
+/** Just enough markdown for what the model returns: headings, paragraphs and lists, line by line. */
 function renderAnswer(text, streaming) {
-  const root = $("answer");
   const nodes = [];
-  for (const block of cleanLatex(text).trim().split(/\n{2,}/)) {
-    const lines = block.split("\n");
-    const firstBullet = lines.findIndex((l) => BULLET.test(l));
-    if (firstBullet === 0 && lines.every((l) => BULLET.test(l))) {
-      nodes.push(bulletList(lines));
-    } else if (firstBullet > 0) {
-      // an intro line followed by bullets in the same block
-      nodes.push(el("p", {}, inline(lines.slice(0, firstBullet).join(" "))), bulletList(lines.slice(firstBullet)));
-    } else {
-      nodes.push(el("p", {}, inline(lines.join(" "))));
+  let open = null; // the paragraph or list that the next line may belong to
+  for (const line of cleanLatex(text).trim().split("\n")) {
+    const kind = Object.keys(LINE).find((k) => LINE[k].test(line)) ?? (line.trim() ? "text" : null);
+    if (!kind) {
+      open = open?.kind === "text" ? null : open; // a blank line ends a paragraph, but not a list
+      continue;
     }
+    const body = kind === "text" ? line.trim() : line.replace(LINE[kind], "");
+    if (open?.kind === kind && kind !== "heading") open.lines.push(body);
+    else nodes.push((open = { kind, lines: [body] }));
   }
-  root.replaceChildren(...nodes);
-  if (streaming) (root.lastElementChild?.lastElementChild ?? root.lastElementChild)?.classList.add("caret");
+  const items = (lines) => lines.map((l) => el("li", {}, inline(l)));
+  const root = $("answer");
+  root.replaceChildren(
+    ...nodes.map(({ kind, lines }) => {
+      if (kind === "bullet") return el("ul", {}, ...items(lines));
+      if (kind === "number") return el("ol", {}, ...items(lines));
+      return el(kind === "heading" ? "h3" : "p", {}, inline(lines.join(" ")));
+    }),
+  );
+  if (streaming) {
+    const last = root.lastElementChild;
+    (last?.matches("ul, ol") ? last.lastElementChild : last)?.classList.add("caret");
+  }
 }
 
 /* ---------- pipeline trace ---------- */
@@ -277,8 +286,9 @@ function bindCitations() {
     const card = cite && $(`source-${cite.dataset.n}`);
     if (!card) return;
     card.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
-    card.classList.add("lit");
-    setTimeout(() => card.classList.remove("lit"), 1600);
+    // not "lit", which goes away as soon as the page scrolls the citation from under the mouse
+    card.classList.add("found");
+    setTimeout(() => card.classList.remove("found"), 2400);
   });
 }
 
@@ -314,6 +324,7 @@ export async function ask(query) {
   controller = new AbortController();
   lastQuery = query;
   lastCollection = collection;
+  compareFor = ""; // documents may have changed since the same question was compared
   rememberQuery(query);
 
   $("results").hidden = false;
@@ -429,7 +440,7 @@ function column(mode, meta, body) {
 function cell(hit, i) {
   return el(
     "li",
-    { class: "cell", "data-doc": hit.doc_id },
+    { class: "cell", "data-passage": hit.chunk_id },
     el("span", { class: "cell-rank" }, `#${i + 1}`),
     el("div", {}, el("div", { class: "cell-doc" }, [docName(hit), docPlace(hit)].filter(Boolean).join(", ")), el("p", { class: "cell-text" }, hit.text)),
   );
@@ -458,7 +469,7 @@ async function loadCompare(query) {
   renderOverlap(results.filter((r) => !r.error));
 }
 
-/** Curves between the same document in neighbouring columns. */
+/** Curves between the same passage in neighbouring columns. */
 function drawLines() {
   const board = $("board");
   const svg = board.querySelector("svg.board-lines");
@@ -467,9 +478,9 @@ function drawLines() {
   const cols = [...board.querySelectorAll(".col")];
   const paths = [];
   for (let i = 0; i < cols.length - 1; i++) {
-    const right = new Map([...cols[i + 1].querySelectorAll(".cell")].map((c) => [c.dataset.doc, c]));
+    const right = new Map([...cols[i + 1].querySelectorAll(".cell")].map((c) => [c.dataset.passage, c]));
     for (const from of cols[i].querySelectorAll(".cell")) {
-      const to = right.get(from.dataset.doc);
+      const to = right.get(from.dataset.passage);
       if (!to) continue;
       const a = from.getBoundingClientRect();
       const b = to.getBoundingClientRect();
@@ -479,7 +490,7 @@ function drawLines() {
       const y2 = b.top + b.height / 2 - origin.top;
       const mid = (x1 + x2) / 2;
       const path = svgEl("path", { d: `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}` });
-      path.dataset.doc = from.dataset.doc;
+      path.dataset.passage = from.dataset.passage;
       paths.push(path);
     }
   }
@@ -487,18 +498,18 @@ function drawLines() {
 }
 
 function bindBoardHover(board) {
-  const set = (doc) => {
-    board.classList.toggle("hovering", Boolean(doc));
-    board.querySelectorAll("[data-doc]").forEach((n) => n.classList.toggle("on", Boolean(doc) && n.dataset.doc === doc));
+  const set = (passage) => {
+    board.classList.toggle("hovering", Boolean(passage));
+    board.querySelectorAll("[data-passage]").forEach((n) => n.classList.toggle("on", Boolean(passage) && n.dataset.passage === passage));
   };
-  board.addEventListener("mouseover", (e) => set(e.target.closest(".cell")?.dataset.doc ?? null));
+  board.addEventListener("mouseover", (e) => set(e.target.closest(".cell")?.dataset.passage ?? null));
   board.addEventListener("mouseleave", () => set(null));
 }
 
-/** How many of the top five documents each pair of modes agrees on. */
+/** How many of the top five passages each pair of modes agrees on. */
 function renderOverlap(results) {
   if (results.length < 2) return;
-  const sets = results.map((r) => new Set(r.hits.map((h) => h.doc_id)));
+  const sets = results.map((r) => new Set(r.hits.map((h) => h.chunk_id)));
   const head = el("tr", {}, el("th"), ...results.map((r) => el("th", { scope: "col" }, r.mode.name)));
   const rows = results.map((row, i) =>
     el(
@@ -506,7 +517,7 @@ function renderOverlap(results) {
       {},
       el("th", { scope: "row" }, row.mode.name),
       ...results.map((_, j) => {
-        const shared = [...sets[i]].filter((d) => sets[j].has(d)).length;
+        const shared = [...sets[i]].filter((id) => sets[j].has(id)).length;
         const share = sets[i].size ? shared / sets[i].size : 0;
         return el("td", { style: `--v:${share.toFixed(2)}`, class: i === j ? "self" : "" }, String(shared));
       }),
@@ -514,7 +525,7 @@ function renderOverlap(results) {
   );
   $("overlap").replaceChildren(
     el("h3", {}, "Agreement between modes"),
-    el("p", { class: "compare-note" }, "How many of the five documents two modes have in common. Low numbers mean the modes found different evidence."),
+    el("p", { class: "compare-note" }, "How many of their top five passages two modes have in common. Low numbers mean the modes found different evidence."),
     el("table", { class: "matrix" }, el("thead", {}, head), el("tbody", {}, ...rows)),
   );
 }
@@ -530,20 +541,24 @@ function rememberQuery(query) {
     history.replaceState(null, "", url);
     return;
   }
-  const list = [query, ...store.get(HISTORY_KEY, []).filter((q) => q !== query)].slice(0, HISTORY_SIZE);
+  const asked = { q: query, in: selectedCollection() };
+  const list = [asked, ...recent().filter((r) => r.q !== asked.q || r.in !== asked.in)].slice(0, HISTORY_SIZE);
   store.set(HISTORY_KEY, list);
   renderHistory();
   url.search = new URLSearchParams({ q: query, mode: selectedMode(), in: selectedCollection() }).toString();
   history.replaceState(null, "", url);
 }
 
+/** Earlier versions kept only the question, without the collection it was asked in. */
+const recent = () => store.get(HISTORY_KEY, []).map((r) => (typeof r === "string" ? { q: r } : r));
+
 function renderHistory() {
-  const list = store.get(HISTORY_KEY, []);
+  const list = recent();
   const box = $("history");
   box.hidden = list.length === 0;
   box.replaceChildren(
     el("span", {}, "Recent"),
-    ...list.map((q) => el("button", { type: "button", "data-q": q }, q)),
+    ...list.map((r) => el("button", { type: "button", "data-q": r.q, "data-in": r.in ?? "", title: r.q }, r.q)),
     el("button", { type: "button", class: "clear", id: "clear-history" }, "Clear"),
   );
 }
@@ -578,6 +593,7 @@ export function initSearch() {
         return;
       }
       const query = button.dataset.q ?? button.textContent;
+      if (button.dataset.in) setCollection(button.dataset.in);
       $("q").value = query;
       ask(query);
     });

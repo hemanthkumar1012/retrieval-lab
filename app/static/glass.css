@@ -54,7 +54,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
   background: var(--shine), var(--bar); box-shadow: var(--rim), var(--lift);
   -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
 }
-.results { scroll-margin-top: 96px; }
+.results { scroll-margin-top: 92px; min-height: calc(100vh - 112px); } /* tall enough to scroll to before the answer is there */
 .source { scroll-margin-top: 110px; }
 
 /* ---- panes. The picture behind them is soft already, so they need no blur of their own */
@@ -71,7 +71,7 @@ main { display: block; padding: 20px 12px 24px; max-width: 1144px; }
 .answer { padding: 24px 26px; border-radius: 28px; }
 .split { gap: 20px; }
 .source { border-radius: 22px; padding: 16px 18px; }
-.source.lit { box-shadow: 0 0 0 2px var(--dense), var(--rim), var(--lift); }
+.source.lit, .source.found { box-shadow: 0 0 0 2px var(--dense), var(--rim), var(--lift); }
 .sources h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .foot { max-width: 1120px; width: calc(100% - 24px); margin-bottom: 14px; padding: 18px 24px; border-radius: 26px; }
 .pipeline li::before { box-shadow: none; }

@@ -59,7 +59,6 @@ function route() {
     else link.removeAttribute("aria-current");
   }
   if (onBenchmarks) showBenchmarks();
-  window.scrollTo(0, 0);
 }
 
 /* ---------- keyboard ---------- */
@@ -67,7 +66,8 @@ function route() {
 function initShortcuts() {
   document.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (/^(input|textarea|select)$/i.test(document.activeElement?.tagName ?? "")) return;
+    // not while typing. A mode or checkbox that was clicked keeps the focus, but takes no text
+    if (document.activeElement?.matches('input:not([type="radio"], [type="checkbox"], [type="range"]), textarea, select')) return;
     if (e.key === "/") {
       e.preventDefault();
       location.hash = "#/";
@@ -84,6 +84,9 @@ initLibrary();
 initSearch();
 initBenchmarks();
 initShortcuts();
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => {
+  route();
+  window.scrollTo(0, 0); // not on load, where a shared link is already on its way to the answer
+});
 route();
 loadStatus();

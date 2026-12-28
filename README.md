@@ -42,7 +42,7 @@ model writes one cited summary and says where the two disagree. It uses Tavily w
 is set (free tier) and Wikipedia otherwise. Web answers skip the semantic cache.
 
 ![Home page with the pipeline guide](docs/screenshots/home.png)
-![An answered question with per-stage timings and cited sources](docs/screenshots/answer.png)
+![An answered question with its cited source and the BM25 working behind it](docs/screenshots/answer.png)
 
 ## Stack
 
@@ -227,7 +227,7 @@ answers with [Ragas](https://docs.ragas.io). Run by the **evals** workflow with
 | faithfulness (are the claims supported by the passages?), 32 answers | 0.990 |
 | answer relevancy (does it answer the question?) | 0.885 |
 | answerable questions wrongly refused | 0 of 32 |
-| unanswerable questions refused | 16 of 16 |
+| unanswerable questions refused (old rule, being measured again) | 16 of 16 |
 | of those, stopped before calling the model (with the stricter first version of the check) | 9 |
 
 These numbers are from before the refusal rule changed on 23 December. The rule now lets more unanswerable

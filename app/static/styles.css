@@ -266,7 +266,10 @@ input:focus-visible + .pick { outline: 2px solid var(--focus); outline-offset: 2
 .answer { padding: 4px 0; }
 .answer-body { font: 400 19px/1.65 var(--serif); max-width: 62ch; }
 .answer-body p { margin: 0 0 1em; }
-.answer-body ul { margin: 0 0 1em; padding-left: 1.2em; }
+.answer-body ul, .answer-body ol { margin: 0 0 1em; padding-left: 1.2em; }
+.answer-body h3 { margin: 1.2em 0 .5em; font: 600 16px/1.4 var(--sans); }
+.answer-body h3:first-child { margin-top: 0; }
+.cites { white-space: nowrap; }
 .answer-body li { margin-bottom: .45em; }
 .answer-body strong { font-weight: 500; }
 .answer-body .caret::after {

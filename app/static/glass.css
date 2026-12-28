@@ -1,0 +1,131 @@
+/* The glass: clear boxes with a bright rim that let the shelves behind them through. Loaded after styles.css. */
+
+:root {
+  --solid: #ffffff;
+  --pane: rgb(255 255 255 / .74);   /* whole parts of a page */
+  --inner: rgb(255 255 255 / .55);  /* boxes that lie on a pane */
+  --rim: inset 0 1px 1px rgb(255 255 255 / .95), inset 1px 0 1px rgb(255 255 255 / .5), inset -1px -1px 1px rgb(255 255 255 / .55), inset 0 0 0 .5px rgb(255 255 255 / .6);
+  --lift: 0 0 0 .5px rgb(20 30 45 / .16), 0 14px 34px -16px rgb(20 30 45 / .42);
+  --shine: linear-gradient(165deg, rgb(255 255 255 / .5), rgb(255 255 255 / .06) 42%, rgb(255 255 255 / .2));
+  --dark-glass: rgb(16 17 20 / .88);
+  --dark-rim: inset 0 1px 1px rgb(255 255 255 / .35), inset 0 -1px 1px rgb(255 255 255 / .12);
+  --bar: rgb(255 255 255 / .64);
+  --shelves: url("shelves-day.webp");
+  --muted: #4d5560;
+  --shadow: var(--rim), var(--lift);
+}
+:root[data-theme="dark"] {
+  --solid: #161a21;
+  --pane: rgb(18 21 28 / .74);
+  --inner: rgb(255 255 255 / .05);
+  --rim: inset 0 1px 1px rgb(255 255 255 / .34), inset 1px 0 1px rgb(255 255 255 / .1), inset -1px -1px 1px rgb(255 255 255 / .12), inset 0 0 0 .5px rgb(255 255 255 / .18);
+  --lift: 0 0 0 .5px rgb(0 0 0 / .5), 0 16px 38px -14px rgb(0 0 0 / .75);
+  --shine: linear-gradient(165deg, rgb(255 255 255 / .13), rgb(255 255 255 / .02) 42%, rgb(255 255 255 / .05));
+  --dark-glass: rgb(246 247 249 / .93);
+  --dark-rim: inset 0 1px 1px #fff;
+  --bar: rgb(18 21 28 / .64);
+  --shelves: url("shelves-night.webp");
+  --muted: #a9b1bc;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --solid: #161a21;
+    --pane: rgb(18 21 28 / .74);
+    --inner: rgb(255 255 255 / .05);
+    --rim: inset 0 1px 1px rgb(255 255 255 / .34), inset 1px 0 1px rgb(255 255 255 / .1), inset -1px -1px 1px rgb(255 255 255 / .12), inset 0 0 0 .5px rgb(255 255 255 / .18);
+    --lift: 0 0 0 .5px rgb(0 0 0 / .5), 0 16px 38px -14px rgb(0 0 0 / .75);
+    --shine: linear-gradient(165deg, rgb(255 255 255 / .13), rgb(255 255 255 / .02) 42%, rgb(255 255 255 / .05));
+    --dark-glass: rgb(246 247 249 / .93);
+    --dark-rim: inset 0 1px 1px #fff;
+    --bar: rgb(18 21 28 / .64);
+    --shelves: url("shelves-night.webp");
+    --muted: #a9b1bc;
+    }
+}
+
+html { background: var(--bg); }
+body { background: none; }
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--shelves) center / cover; pointer-events: none; }
+
+/* ---- the bar floats, and is the one box that really blurs, because the page scrolls under it */
+.top { position: sticky; top: 12px; z-index: 5; margin-top: 12px; padding: 10px 14px 10px 20px; width: calc(100% - 24px); }
+.top::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 30px;
+  background: var(--shine), var(--bar); box-shadow: var(--rim), var(--lift);
+  -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
+}
+.results { scroll-margin-top: 96px; }
+.source { scroll-margin-top: 110px; }
+
+/* ---- panes. The picture behind them is soft already, so they need no blur of their own */
+main { display: block; padding: 20px 12px 24px; max-width: 1144px; }
+.intro, .page-head, .card, .trace, .answer, .source, #panel-compare, .foot {
+  border: 0; background: var(--shine), var(--pane); box-shadow: var(--rim), var(--lift);
+}
+.intro, .page-head { max-width: none; margin-bottom: 20px; padding: clamp(24px, 4.4vw, 56px) clamp(18px, 4vw, 52px); border-radius: clamp(24px, 2.8vw, 36px); }
+.card, #panel-compare { border-radius: 28px; }
+#panel-compare { padding: 24px; }
+.board-scroll { margin: 0 -24px; padding-inline: 24px; }
+.results { padding-top: 0; }
+.trace { margin-bottom: 20px; border-radius: 24px; }
+.answer { padding: 24px 26px; border-radius: 28px; }
+.split { gap: 20px; }
+.source { border-radius: 22px; padding: 16px 18px; }
+.source.lit { box-shadow: 0 0 0 2px var(--dense), var(--rim), var(--lift); }
+.sources h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.foot { max-width: 1120px; width: calc(100% - 24px); margin-bottom: 14px; padding: 18px 24px; border-radius: 26px; }
+.pipeline li::before { box-shadow: none; }
+
+/* ---- boxes and fields that lie on a pane */
+.corpus span, .shelf, .cell, .page-form input { border-color: transparent; background: var(--inner); box-shadow: var(--rim), 0 0 0 .5px rgb(20 30 45 / .2); }
+.corpus span { border-radius: 18px; padding: 12px 16px; }
+.corpus input:hover + span { border-color: var(--line-strong); }
+.corpus input:checked + span { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink), var(--lift); background: var(--solid); }
+.shelf { border-radius: 22px; }
+.drop { border-radius: 16px; }
+.cell { border-radius: 16px; }
+.cell.on { border-color: var(--ink); }
+.matrix td { border-color: transparent; border-radius: 12px; }
+.field { padding: 7px 7px 7px 24px; border-color: transparent; border-radius: 99px; background: var(--solid); }
+.field:focus-within { border-color: var(--focus); }
+.notice { border-radius: 16px; }
+
+/* ---- buttons */
+.go, .pick { border-radius: 99px; background: linear-gradient(170deg, rgb(255 255 255 / .24), transparent 45%), var(--dark-glass); box-shadow: var(--dark-rim), var(--lift); }
+.modes, .nav, .switch { border-color: transparent; border-radius: 99px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.modes span, .nav a, .switch button { border-radius: 99px; }
+.modes input:checked + span, .nav a[aria-current="page"], .switch button[aria-pressed="true"] {
+  background: linear-gradient(170deg, rgb(255 255 255 / .2), transparent 50%), var(--dark-glass);
+  box-shadow: var(--dark-rim), 0 4px 12px -6px rgb(0 0 0 / .5);
+}
+.chips button, .theme, .page-form button, .tabs .share {
+  border-color: transparent; border-radius: 99px; color: var(--ink);
+  background: var(--shine), var(--inner); box-shadow: var(--rim), 0 0 0 .5px rgb(20 30 45 / .2), 0 6px 14px -10px rgb(20 30 45 / .5);
+}
+.chips button:hover, .theme:hover, .page-form button:hover, .tabs .share:hover { border-color: transparent; background: var(--solid); }
+
+/* ---- tabs become one glass switch */
+.tabs { width: fit-content; max-width: 100%; align-items: center; margin-bottom: 20px; padding: 5px; border: 0; border-radius: 99px; background: var(--shine), var(--pane); box-shadow: var(--rim), var(--lift); }
+.tabs button { margin: 0; padding: 8px 18px; border: 0; border-radius: 99px; }
+.tabs button[aria-selected="true"] { color: var(--bg); background: linear-gradient(170deg, rgb(255 255 255 / .2), transparent 50%), var(--dark-glass); box-shadow: var(--dark-rim), 0 4px 12px -6px rgb(0 0 0 / .5); }
+.tabs .share { margin: 0 0 0 6px; padding: 7px 14px; }
+
+@media (max-width: 860px) {
+  .top { gap: 8px 12px; }
+  .top::before { border-radius: 26px; }
+  .results { scroll-margin-top: 128px; }
+  .nav { justify-self: stretch; }
+  .nav a { flex: 1; justify-content: center; text-align: center; }
+}
+@media (max-width: 560px) {
+  .field { padding-left: 18px; }
+  .modes, .switch { border-radius: 24px; }
+  .answer { padding: 20px 18px; }
+  #panel-compare { padding: 18px; }
+  .board-scroll { margin: 0 -18px; padding-inline: 18px; }
+}
+
+/* People who asked their device for less see-through get solid boxes. */
+@media (prefers-reduced-transparency: reduce) {
+  :root, :root[data-theme="dark"], :root:not([data-theme="light"]) { --pane: var(--solid); --bar: var(--solid); --inner: var(--solid); }
+}

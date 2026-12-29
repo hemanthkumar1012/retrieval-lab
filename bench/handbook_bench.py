@@ -27,6 +27,13 @@ def questions() -> tuple[list[dict], list[dict]]:
     return [r for r in rows if r["answer"]], [r for r in rows if not r["answer"]]
 
 
+def to_ask(only: str = "all") -> list[tuple[str, bool]]:
+    """(question, does it have an answer) for the written-answer check, or just one of the two kinds."""
+    good, bad = questions()
+    asked = [(q["question"], True) for q in good] + [(q["question"], False) for q in bad]
+    return [a for a in asked if only == "all" or a[1] == (only == "answerable")]
+
+
 def found_at(hits, q: dict) -> int | None:
     """Rank of the first passage from the right document and place."""
     for rank, h in enumerate(hits, start=1):

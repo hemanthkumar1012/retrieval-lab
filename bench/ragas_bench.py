@@ -16,6 +16,7 @@ The same model writes and judges, so it may go easy on itself. JUDGE_MODEL picks
 About 150 model calls. Free Gemini keys allow only a few a minute, so calls run one at a time with a
 pause between questions, and finished questions are kept in bench/results/ragas_rows.jsonl. If a
 quota stops the run, start it again and it continues from there. --fresh starts over.
+--only unanswerable checks just the refusals: at most 16 calls and no judge.
 """
 import argparse
 import asyncio
@@ -40,7 +41,7 @@ from app.llm import NOT_FOUND, LLMError, build_messages, has_evidence, is_refusa
 from app.load_samples import COLLECTION, load
 from app.retrieval import retrieve
 
-from .handbook_bench import questions
+from .handbook_bench import to_ask
 
 RESULTS = Path(__file__).parent / "results"
 ROWS = RESULTS / "ragas_rows.jsonl"
@@ -111,8 +112,7 @@ async def run(args) -> list[dict]:
     faithfulness = Faithfulness(llm=judge)
     relevancy = AnswerRelevancy(llm=judge, embeddings=LocalEmbeddings(), strictness=1)
 
-    good, bad = questions()
-    todo = [(q["question"], True) for q in good] + [(q["question"], False) for q in bad]
+    todo = to_ask(args.only)
     if args.limit:
         todo = todo[:args.limit]
     rows = [json.loads(line) for line in ROWS.read_text().splitlines()] if ROWS.exists() else []
@@ -123,7 +123,7 @@ async def run(args) -> list[dict]:
             continue
         text, passages, refused_by = await answer(question)
         row = {"question": question, "answerable": answerable, "answer": text, "refused_by": refused_by}
-        if refused_by is None:
+        if refused_by is None and answerable:  # an answer that should not exist needs no score
             f = (await faithfulness.ascore(
                 user_input=question, response=text, retrieved_contexts=passages)).value
             row["faithfulness"] = None if math.isnan(f) else f  # no claims found in the answer
@@ -131,7 +131,12 @@ async def run(args) -> list[dict]:
         rows.append(row)
         with ROWS.open("a") as out:
             out.write(json.dumps(row) + "\n")
-        note = f"refused by {refused_by}" if refused_by else f"faithfulness {row['faithfulness']}"
+        if refused_by:
+            note = f"refused by {refused_by}"
+        elif answerable:
+            note = f"faithfulness {row['faithfulness']}"
+        else:
+            note = f"NOT REFUSED: {json.dumps(text)}"
         print(f"[{i}/{len(todo)}] {question}  ->  {note}", flush=True)
         if refused_by != "gate":
             await asyncio.sleep(args.pause)
@@ -141,6 +146,8 @@ async def run(args) -> list[dict]:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None, help="only the first N questions")
+    ap.add_argument("--only", choices=["all", "answerable", "unanswerable"], default="all",
+                    help="ask just one kind of question")
     ap.add_argument("--pause", type=float, default=12.0, help="seconds to wait between questions")
     ap.add_argument("--fresh", action="store_true", help="forget finished questions")
     args = ap.parse_args()

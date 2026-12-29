@@ -227,11 +227,12 @@ answers with [Ragas](https://docs.ragas.io). Run by the **evals** workflow with
 | faithfulness (are the claims supported by the passages?), 32 answers | 0.990 |
 | answer relevancy (does it answer the question?) | 0.885 |
 | answerable questions wrongly refused | 0 of 32 |
-| unanswerable questions refused (old rule, being measured again) | 16 of 16 |
-| of those, stopped before calling the model (with the stricter first version of the check) | 9 |
+| unanswerable questions refused, 29 December 2026 | 16 of 16 |
+| of those, stopped before calling the model | 5 |
 
-These numbers are from before the refusal rule changed on 23 December. The rule now lets more unanswerable
-questions through to the model, so the refusal rows have to be measured again.
+The refusal rule was loosened on 23 December, so the last two rows were measured again on 29 December with the
+same model: 5 questions were stopped by the check and the model itself declined the other 11. The first three
+rows are still from 22 December. To repeat only the refusals, start the workflow with `only: unanswerable`.
 
 31 of the 32 answers scored 1.0 for faithfulness. The other, on who approves a Rs. 25,000 refund,
 scored 0.67. Read these with care: the set is small and written for this demo, and the same model
